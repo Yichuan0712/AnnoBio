@@ -265,9 +265,13 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
               "row_ids": list(range(1, len(materialized) + 1)), "rows": materialized}
     if cancel_event.is_set():
         raise PipelineJobCancelled("Cancelled", partial_table=result)
-    if errors:
-        raise PipelineJobError(f"{len(errors)} input row(s) failed.", partial_table=result)
-    return {"table": result, "errors": []}
+    # A row that errors is a row, not the job. Every row -- failed ones included, with the error
+    # text in their output fields -- is already in `result`, and the return contract has always
+    # carried an `errors` field; raising here threw that whole table away and, through the runner's
+    # generic handler, blocked every downstream job. Return it instead, so the rows that succeeded
+    # reach the rest of the pipeline. The caller is responsible for recording these errors: a
+    # silently dropped failed row would be worse than the block this replaces.
+    return {"table": result, "errors": errors}
 
 
 def execute_process_job(job: dict, tables_by_alias: dict[str, dict], python_path: str,

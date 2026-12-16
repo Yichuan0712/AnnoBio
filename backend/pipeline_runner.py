@@ -50,6 +50,22 @@ TERMINAL_STATES = {"succeeded", "failed", "cancelled", "interrupted"}
 _PROJECT_ID_RE = re.compile(r"^[^\x00-\x1f/\\]{1,200}$")
 
 
+def row_error_summary(row_errors: list[dict] | None) -> str | None:
+    """A one-line account of the input rows that errored inside a job, or None when none did.
+
+    A Generate job whose rows partly failed finishes and feeds the rest of the pipeline, so this
+    string is what keeps the failures visible: without it a run with failed rows would be
+    indistinguishable from a clean one.
+    """
+    if not row_errors:
+        return None
+    rows = ", ".join(str(e.get("input_row_index", "?") + 1 if isinstance(e.get("input_row_index"), int)
+                         else e.get("input_row_index", "?")) for e in row_errors[:10])
+    more = f" and {len(row_errors) - 10} more" if len(row_errors) > 10 else ""
+    return (f"{len(row_errors)} input row(s) failed (row {rows}{more}); their output fields carry the "
+            f"error text and the remaining rows were passed downstream.")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -578,6 +594,9 @@ class PipelineRunner:
                 try:
                     inputs = {alias: self._read_artifact(run, logical_id)
                               for alias, logical_id in job["inputs"].items()}
+                    # Rows that errored inside a Generate job. The job still finishes and still feeds
+                    # downstream; these are recorded so a failed row can never pass as a clean one.
+                    row_errors: list[dict] = []
                     if job["type"] == "llm":
                         self._set_job_progress(run_id, job["id"], completed_rows,
                                                len(inputs["data"]["rows"]), attempt_token)
@@ -597,6 +616,7 @@ class PipelineRunner:
                             ),
                         )
                         output_tables = {"result": result["table"]}
+                        row_errors = list(result.get("errors") or [])
                     else:
                         self._set_job_progress(run_id, job["id"], 0, 1, attempt_token)
                         python_path = str((run.get("runtime") or {}).get("python_path") or sys.executable)
@@ -621,7 +641,10 @@ class PipelineRunner:
                                     producer={"job_id": job["id"], "port": port}, valid=True,
                                 )
                                 state["artifacts"].append(record["artifact_id"])
-                        state.update({"status": "succeeded", "finished_at": _now(), "error": None,
+                        # status stays "succeeded" so the rest of the pipeline runs on the rows that worked;
+                        # the failed rows are named in `error` and listed in `row_errors`.
+                        state.update({"status": "succeeded", "finished_at": _now(),
+                                      "error": row_error_summary(row_errors), "row_errors": row_errors,
                                       "attempt_token": None,
                                       **self._end_attempt(run_id, job["id"], attempt_token)})
                         self._save_run(run)  # checkpoint only after every artifact has been committed
@@ -636,7 +659,11 @@ class PipelineRunner:
                 run = self._load_run(project_id, run_id)
                 if cancel_event.is_set() or run.get("status") == "cancelling":
                     raise PipelineJobCancelled("Cancelled")
-                run.update({"status": "succeeded", "finished_at": _now(), "error": None})
+                # A run whose jobs all finished but which lost rows along the way must not read as a
+                # clean success: carry those row failures up to the run itself.
+                lost = [e for item in run["jobs"] for e in (item.get("row_errors") or [])]
+                run.update({"status": "succeeded", "finished_at": _now(),
+                            "error": row_error_summary(lost)})
                 self._save_run(run)
         except PipelineJobCancelled as exc:
             with self._lock:
