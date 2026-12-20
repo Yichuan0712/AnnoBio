@@ -18,6 +18,7 @@ import { ensureRunNodeModel } from './nodeSettings.js';
 import { attachRunHistoryPicker } from './runHistoryPicker.js';
 import { executionIdleLabel } from './executionResumeState.js';
 import { nodeRunParams, renderNodeRunParams, withNodeRunParams } from './nodeRunParams.js';
+import { readUsage, usageLabel } from './runUsage.js';
 
 const API_BASE = BACKEND_API_BASE;
 const MAX_CELL_CHARS = 40;
@@ -199,6 +200,7 @@ export function openRunDetailModal({
         <div class="run-detail-preview-wrap">
           <div class="run-detail-preview-header">
             <h3 class="run-detail-preview-title">Results</h3>
+            <span class="run-detail-usage" hidden></span>
           </div>
           <div class="run-detail-preview-content"></div>
         </div>
@@ -227,6 +229,14 @@ export function openRunDetailModal({
   const runBtn = overlay.querySelector('.run-detail-run-btn');
   const waitingBannerEl = overlay.querySelector('.run-detail-waiting-banner');
   const rightCol = overlay.querySelector('.run-detail-preview-content');
+  const usageEl = overlay.querySelector('.run-detail-usage');
+  /** Token usage of the results shown (runUsage.js); hidden while running and when none was recorded. */
+  function refreshUsage() {
+    const usage = isRunning() ? null : readUsage(node?.dataset?.runUsage);
+    usageEl.textContent = usage ? usageLabel(usage) : '';
+    usageEl.title = usage ? 'Token usage of these results, as the provider reported it' : '';
+    usageEl.hidden = !usage;
+  }
 
   /** What the Generate's input gives now (stepOutputs.js): `{ table }`, or `{ waiting, message }`, or null. */
   function selectedInput() {
@@ -313,6 +323,7 @@ export function openRunDetailModal({
   function refreshButton() {
     refreshButtonState();
     applyTaskHold();
+    refreshUsage();
   }
 
   function refreshButtonState() {

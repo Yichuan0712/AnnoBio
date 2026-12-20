@@ -80,6 +80,7 @@ import { buildSelectedRoute } from './pipelineRouteSelection.js';
 import { pipelineStepNodeIds, showPipelineOverviewModal } from './pipelineOverviewModal.js';
 import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, sameJson } from './pipelineRouteState.js';
 import { outputFieldLimits } from './runInputBuilder.js';
+import { addUsage, cleanUsage, readUsage } from './runUsage.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
 import { mountBackendLogPanel } from './backendLogPanel.js';
@@ -1475,6 +1476,7 @@ export function buildWorkflowCanvas(root, options = {}) {
         runInputContent: JSON.parse(node.dataset.runInputContent || 'null'),
         runOutputFields: Array.isArray(outputFields) ? outputFields : [],
         runProgress: progress,
+        ...(readUsage(node.dataset.runUsage) ? { runUsage: readUsage(node.dataset.runUsage) } : {}),
       },
     };
     await historySession.putRecord(updated);
@@ -1766,6 +1768,10 @@ export function buildWorkflowCanvas(root, options = {}) {
             delete node.dataset.runCompleted;
             node.dataset.runResumable = '1';
           }
+          // Token usage of these results: a resumed part adds to the earlier part's (runUsage.js).
+          const usage = startIndex > 0 ? addUsage(node.dataset.runUsage, data.usage) : cleanUsage(data.usage);
+          if (usage) node.dataset.runUsage = JSON.stringify(usage);
+          else delete node.dataset.runUsage;
           if (data.status === 'done' && data.error && results.length === 0) {
             results = [{ row_index: 0, output: null, error: data.error }];
             outputFields = [];
@@ -5098,6 +5104,7 @@ export function buildWorkflowCanvas(root, options = {}) {
           runInputContent: node.dataset.runInputContent || undefined,
           runPending: pendingRuns.has(nodeId),
           runResumable: node.dataset.runResumable === '1' || undefined,
+          runUsage: readUsage(node.dataset.runUsage) || undefined,
           historyRecordId: node.dataset.historyRecordId || undefined,
           historySelectionSignature: node.dataset.historySelectionSignature || undefined,
           historyStaleRecordId: node.dataset.historyStaleRecordId || undefined,
@@ -5312,6 +5319,7 @@ export function buildWorkflowCanvas(root, options = {}) {
         if (n.runInputToColumn) runNode.dataset.runInputToColumn = n.runInputToColumn;
         if (n.runSettings && typeof n.runSettings === 'object') runNode.dataset.runSettings = JSON.stringify(n.runSettings);
         if (n.runCompleted) runNode.dataset.runCompleted = n.runCompleted;
+        if (readUsage(n.runUsage)) runNode.dataset.runUsage = JSON.stringify(readUsage(n.runUsage));
         if (n.historyRecordId) runNode.dataset.historyRecordId = n.historyRecordId;
         if (n.historySelectionSignature) runNode.dataset.historySelectionSignature = n.historySelectionSignature;
         if (n.historyStaleRecordId) runNode.dataset.historyStaleRecordId = n.historyStaleRecordId;

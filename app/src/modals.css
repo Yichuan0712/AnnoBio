@@ -9512,3 +9512,7 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .run-detail-meta-wrap:has(.run-detail-params-section:not([hidden])) .run-detail-inputs-section,
 .run-detail-meta-wrap:has(.run-detail-params-section:not([hidden])) .run-detail-mapping-wrap { flex: none; }
 .field-editor-enum-wrap .dataset-meta-input { width: 100%; box-sizing: border-box; }
+
+/* Generate window: token usage of the results shown (runUsage.js). */
+.run-detail-usage { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-detail-usage[hidden] { display: none; }

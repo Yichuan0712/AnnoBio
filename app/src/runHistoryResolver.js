@@ -21,7 +21,7 @@ function processTable(record, branch) {
 
 function clearResult(node) {
   if (node.type === 'run') {
-    for (const key of ['runResults', 'runInputContent', 'runOutputFields', 'runCompleted', 'runProgress', 'runPending', 'runResumable']) delete node[key];
+    for (const key of ['runResults', 'runInputContent', 'runOutputFields', 'runCompleted', 'runProgress', 'runPending', 'runResumable', 'runUsage']) delete node[key];
   } else if (node.type === 'process') {
     delete node.dfResults;
     delete node.results;
@@ -40,6 +40,7 @@ function applyResult(node, record) {
     node.runCompleted = record.status === 'completed' ? '1' : undefined;
     node.runPending = record.status === 'running';
     node.runResumable = record.status === 'stopped';
+    node.runUsage = result.runUsage || undefined;
   } else {
     node.dfResults = result.dfResults == null ? undefined : JSON.stringify(result.dfResults);
     delete node.results;

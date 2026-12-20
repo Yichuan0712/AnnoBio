@@ -7,6 +7,7 @@ import { rebuildWorkingFromApplied } from './reviewWorkingText.js';
 import { applyScoreMappingEdits } from './scoreMappingEdits.js';
 import { isScoreInputSideRuleKey } from './scoreRunGtPairing.js';
 import { compileRows, outputFieldLimits } from './runInputBuilder.js';
+import { addUsage, cleanUsage } from './runUsage.js';
 import { postRun } from './runClient.js';
 import { getCurrentProjectId } from './currentProject.js';
 import { imageCell } from './datasetContent.js';
@@ -456,6 +457,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     if (historyRecord) pendingRunHistoryRecords.set(normalizedRunNodeId, historyRecord);
 
     if (startFresh) {
+      delete node.dataset.runUsage;
       node.dataset.runResults = '[]';
       node.dataset.runOutputFields = '[]';
       delete node.dataset.runCompleted;
@@ -557,6 +559,9 @@ export function createWorkflowCanvasRuntime(deps = {}) {
       results = processApiResults(results, runContent);
     }
     results = markEmptyOutputAsError(results);
+    const usage = nextRowIndex > 0 ? addUsage(node.dataset.runUsage, data?.usage) : cleanUsage(data?.usage);
+    if (usage) node.dataset.runUsage = JSON.stringify(usage);
+    else delete node.dataset.runUsage;
     node.dataset.runResults = JSON.stringify(results);
     node.dataset.runCompleted = '1';
     delete node.dataset.runResumable;
