@@ -50,6 +50,9 @@ from run_output_schema import (
     sanitize_field_name as _sanitize_field_name,
     build_output_model as _build_output_model,
     build_table_output_model as _build_table_output_model,
+    check_output_enums as _check_output_enums,
+    field_enum_source as _field_enum_source,
+    parse_allowed_values as _parse_allowed_values,
     run_field_value_non_empty as _run_field_value_non_empty,
     run_structured_output_is_empty as _run_structured_output_is_empty,
 )
@@ -424,7 +427,7 @@ class RunRequest(BaseModel):
                     if block["type"] in ("image_ref", "pdf_ref") and (not self.project_session_id or not isinstance(block.get("asset_id"), str)):
                         raise ValueError("Image/PDF blocks require an asset ID and a project session.")
         return self
-    output_schema: dict = Field(..., description="return_shape + fields: [{ key, type, description?, allow_none? }]")
+    output_schema: dict = Field(..., description="return_shape + fields: [{ key, type, description?, allow_none?, enum? (allowed values), enum_from_input? (per-row values: each sample's enum_values) }]")
     run_node_id: str | None = Field(default=None, description="Frontend Generate node id for correlation when polling")
     settings_overrides: dict | None = Field(default=None, description="Per-Generate-node run_max_tokens / run_max_retries / run_concurrency / run_params ({temperature, seed, ...}, merged over the model's)")
 
@@ -1793,11 +1796,31 @@ def _do_run_work(
             return
         shape_raw = (output_schema.get("return_shape") or "single").strip().lower()
         return_shape = shape_raw if shape_raw in ("single", "table") else "single"
-        if return_shape == "table":
-            RowModel = _build_output_model(fields)
-            ResponseModel = _build_table_output_model(RowModel)
-        else:
-            ResponseModel = _build_output_model(fields)
+        _check_output_enums(fields)
+
+        def response_model_for(allowed: dict | None = None):
+            row_model = _build_output_model(fields, allowed)
+            return _build_table_output_model(row_model) if return_shape == "table" else row_model
+
+        ResponseModel = response_model_for()
+        enum_fields = [(f.get("key") or "field", _field_enum_source(f)) for f in fields if _field_enum_source(f)]
+
+        def row_response_model(prompt):
+            """A field with enum_from_input takes this row's allowed values from the sample's enum_values
+            ({field key or input name: list, or the cell's text}), which the caller fills from the row."""
+            if not enum_fields:
+                return ResponseModel
+            given = prompt.get("enum_values") if isinstance(prompt, dict) else None
+            given = given if isinstance(given, dict) else {}
+            allowed = {}
+            for key, source in enum_fields:
+                raw = given.get(key, given.get(source))
+                values = _parse_allowed_values(raw)
+                if not values:
+                    raise ValueError(f'Output field "{key}" takes its allowed values from "{source}", but this row '
+                                     f'gives none (send them in the sample\'s enum_values).')
+                allowed[key] = values
+            return response_model_for(allowed)
 
         output_fields = []
         _seen: set[str] = set()
@@ -1856,7 +1879,7 @@ def _do_run_work(
                         api_key=api_key,
                         base_url=base_url,
                         prompt=model_prompt,
-                        response_model=ResponseModel,
+                        response_model=row_response_model(prompt),
                         max_tokens=run_max_tokens,
                         return_shape=return_shape,
                         return_debug=True,
@@ -1999,6 +2022,10 @@ def run_prompts(body: RunRequest):
     unsupported = _unsupported_node_params(body.credential_id, body.settings_overrides)
     if unsupported:
         raise HTTPException(status_code=400, detail=unsupported)
+    try:
+        _check_output_enums((body.output_schema or {}).get("fields") or [])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"output_schema: {e}") from e
     run_id = str(uuid.uuid4())
     with _run_jobs_lock:
         # At most one active worker per canvas Generate node: supersede any still-running job for this node.

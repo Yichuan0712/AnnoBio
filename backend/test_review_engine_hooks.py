@@ -90,8 +90,13 @@ class HookTests(unittest.TestCase):
         body = ReviewRequest(credential_id="opt", prompt=PROMPT, run_credential_id="gen", run_settings={"run_max_tokens": 512},
                              score_match_code="", score_tables=tables())
         self.assertEqual(body.run_settings, {"run_max_tokens": 512})
+        # A Generate node's run_params are a run setting too (validated like Settings' own).
+        self.assertEqual(ReviewRequest(credential_id="opt", prompt=PROMPT, run_settings={"run_params": {"seed": 1}}).run_settings,
+                         {"run_params": {"seed": 1}})
         with self.assertRaises(ValidationError):
-            ReviewRequest(credential_id="opt", prompt=PROMPT, run_settings={"run_params": {}})
+            ReviewRequest(credential_id="opt", prompt=PROMPT, run_settings={"run_params": {"temperature": 5}})
+        with self.assertRaises(ValidationError):
+            ReviewRequest(credential_id="opt", prompt=PROMPT, run_settings={"review_max_tokens": 512})
         self.assertIsNone(ReviewRequest(credential_id="opt", prompt=PROMPT).score_tables)  # older frontends
 
 

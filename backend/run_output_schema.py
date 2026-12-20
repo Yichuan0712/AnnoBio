@@ -9,10 +9,113 @@ review methods, not the other way around — keep it one-directional).
 
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from typing import Annotated, Any, Callable, List, Literal, Optional
+import json
 import re
 
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, WithJsonSchema, create_model
+
+# Output fields that can be limited to a set of allowed values (docs: E11_PLATFORM_FIXES.md, gap 2).
+# A field holds either "enum" (a fixed list) or "enum_from_input" (a Prompt input or input column
+# whose cell gives the list for each row).
+ENUM_TYPES = ("str", "list_str")
+
+
+def field_enum(field: dict) -> list[str] | None:
+    """The field's fixed allowed values, or None."""
+    values = field.get("enum")
+    return list(values) if isinstance(values, list) and values else None
+
+
+def field_enum_source(field: dict) -> str | None:
+    """The input that gives the field's allowed values per row, or None."""
+    source = field.get("enum_from_input", field.get("enumFromInput"))
+    return source.strip() if isinstance(source, str) and source.strip() else None
+
+
+def check_allowed_values(values: Any, what: str = "enum") -> list[str]:
+    """A non-empty list of unique, non-blank strings; raises ValueError otherwise."""
+    if not isinstance(values, list) or not values:
+        raise ValueError(f"{what} must be a non-empty list of strings.")
+    if any(not isinstance(item, str) or not item.strip() for item in values):
+        raise ValueError(f"{what} must contain only non-empty strings.")
+    if len(set(values)) != len(values):
+        duplicates = sorted({item for item in values if values.count(item) > 1})
+        raise ValueError(f"{what} lists a value more than once: {', '.join(duplicates)}.")
+    return list(values)
+
+
+def parse_allowed_values(cell: Any) -> list[str]:
+    """The allowed values one row's cell gives: a list, a JSON array of strings, or text with one value
+    per line (else separated by ";", else by ","). Blanks are dropped, repeats kept once, order kept."""
+    if cell is None:
+        return []
+    if isinstance(cell, (list, tuple)):
+        items = ["" if item is None else str(item) for item in cell]
+    else:
+        text = str(cell).strip()
+        items = None
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                items = ["" if item is None else str(item) for item in parsed]
+        if items is None:
+            separator = next((sep for sep in ("\n", ";", ",") if sep in text), None)
+            items = text.split(separator) if separator else [text]
+    out: list[str] = []
+    for item in items:
+        item = item.strip()
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
+def check_output_enums(fields: list[dict]) -> None:
+    """Raise ValueError for allowed values that are malformed or on a field type that cannot take them."""
+    for field in fields or []:
+        key = str(field.get("key") or "field")
+        has_enum = field.get("enum") is not None
+        source = field.get("enum_from_input", field.get("enumFromInput"))
+        if not has_enum and source is None:
+            continue
+        if (field.get("type") or "str") not in ENUM_TYPES:
+            raise ValueError(f"Allowed values are only for str and list_str fields; {key} is {field.get('type')}.")
+        if has_enum and source is not None:
+            raise ValueError(f"Give {key} either enum or enum_from_input, not both.")
+        if has_enum:
+            check_allowed_values(field["enum"], f"enum of {key}")
+        elif not field_enum_source(field):
+            raise ValueError(f"enum_from_input of {key} must name a Prompt input or an input column.")
+
+
+def row_allowed_values(fields: list[dict], lookup: Callable[[str, str], Any]) -> dict[str, list[str]]:
+    """{field key: allowed values} for the fields with enum_from_input, from one row.
+
+    lookup(source, field key) returns the row's cell for that input, or raises KeyError when the row
+    has no such input. Raises ValueError, naming the field, when the row gives no values."""
+    out: dict[str, list[str]] = {}
+    for field in fields or []:
+        source = field_enum_source(field)
+        if not source:
+            continue
+        key = str(field.get("key") or "field")
+        try:
+            cell = lookup(source, key)
+        except KeyError:
+            raise ValueError(f'Output field "{key}" takes its allowed values from "{source}", which this row does not have.') from None
+        values = parse_allowed_values(cell)
+        if not values:
+            raise ValueError(f'Output field "{key}" has no allowed values in this row ("{source}" is empty).')
+        out[key] = values
+    return out
+
+
+def _enum_type(values: list[str]):
+    """str limited to values: validated as a Literal, sent as {"type": "string", "enum": [...]}."""
+    return Annotated[Literal[tuple(values)], WithJsonSchema({"type": "string", "enum": list(values)})]
 
 
 def sanitize_field_name(key: str) -> str:
@@ -21,8 +124,11 @@ def sanitize_field_name(key: str) -> str:
     return s or "field"
 
 
-def build_output_model(fields: list[dict]) -> type[BaseModel]:
-    """Build a Pydantic model from app output_schema.fields (key, type, description, allow_none)."""
+def build_output_model(fields: list[dict], allowed: dict[str, list[str]] | None = None) -> type[BaseModel]:
+    """Build a Pydantic model from app output_schema.fields (key, type, description, allow_none, enum).
+
+    A str / list_str field with allowed values (its "enum", or allowed[key] for this row when the field
+    takes them from an input) only validates those values, and its JSON Schema carries them as "enum"."""
     type_map = {
         "str": (str, ...),
         "float": (float, ...),
@@ -44,6 +150,9 @@ def build_output_model(fields: list[dict]) -> type[BaseModel]:
         if raw_type not in type_map:
             raw_type = "str"
         typ, _ = type_map[raw_type]
+        values = (allowed or {}).get(key) or field_enum(f)
+        if values and raw_type in ENUM_TYPES:
+            typ = _enum_type(values) if raw_type == "str" else list[_enum_type(values)]
         if allow_none:
             typ = Optional[typ]
             field_defs[name] = (typ, Field(default=None, description=desc or key))

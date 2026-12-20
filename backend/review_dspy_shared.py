@@ -12,7 +12,7 @@ this module inherits that same mapping; it isn't re-litigated per method.
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import dspy
 
@@ -52,7 +52,12 @@ def build_signature(*, instructions: str, input_keys: list[str], output_schema: 
         key = str(f.get("key") or "").strip()
         if not key:
             continue
-        typ = DSPY_TYPE_MAP.get(str(f.get("type") or "str").strip().lower(), str)
+        raw_type = str(f.get("type") or "str").strip().lower()
+        typ = DSPY_TYPE_MAP.get(raw_type, str)
+        allowed = f.get("enum")
+        if isinstance(allowed, list) and allowed and raw_type in ("str", "list_str"):
+            # A fixed set of allowed values; a per-row set (enum_from_input) is not known to a signature.
+            typ = Literal[tuple(allowed)] if raw_type == "str" else list[Literal[tuple(allowed)]]
         desc = str(f.get("description") or "").strip() or key
         fields[key] = (typ, dspy.OutputField(description=desc))
     if not fields:

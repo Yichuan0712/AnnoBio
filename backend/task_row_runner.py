@@ -14,8 +14,8 @@ from typing import Any, Callable
 
 from llm import run_structured as llm_run_structured
 from pipeline_runtime_adapters import compile_prompt_content
-from run_output_schema import (build_output_model, build_table_output_model, run_structured_output_is_empty,
-                               sanitize_field_name)
+from run_output_schema import (build_output_model, build_table_output_model, check_output_enums, field_enum_source,
+                               row_allowed_values, run_structured_output_is_empty, sanitize_field_name)
 
 
 def output_fields_for(schema_fields: list[dict]) -> list[dict]:
@@ -46,9 +46,14 @@ def make_row_runner(*, provider: str, model: str, api_key: str, base_url: str, o
         raise ValueError("output_schema.fields is required")
     shape = (output_schema.get("return_shape") or "single").strip().lower()
     shape = shape if shape in ("single", "table") else "single"
-    response_model = build_output_model(fields)
-    if shape == "table":
-        response_model = build_table_output_model(response_model)
+    check_output_enums(fields)
+
+    def model_for(allowed=None):
+        row_model = build_output_model(fields, allowed)
+        return build_table_output_model(row_model) if shape == "table" else row_model
+
+    response_model = model_for()
+    per_row_enum = any(field_enum_source(field) for field in fields)
     output_fields = output_fields_for(fields)
     max_tokens = int(run_settings.get("run_max_tokens") or 8192)
     params = dict(run_settings.get("run_params") or {})
@@ -56,9 +61,12 @@ def make_row_runner(*, provider: str, model: str, api_key: str, base_url: str, o
 
     def run(template: str, values: dict[str, Any]) -> list[dict]:
         prompt = compile_prompt_content(template, values or {}, project_session_id)
+        row_model = response_model
+        if per_row_enum:  # a field's allowed values from this input's value of the named Prompt input
+            row_model = model_for(row_allowed_values(fields, lambda source, _key: (values or {})[source]))
         for attempt in range(retries + 1):
             out, _used_fallback = run_structured(provider=provider, model=model, api_key=api_key, base_url=base_url,
-                                                 prompt=prompt, response_model=response_model, max_tokens=max_tokens,
+                                                 prompt=prompt, response_model=row_model, max_tokens=max_tokens,
                                                  return_shape=shape, params=params)
             if shape == "table" and isinstance(out, dict) and "rows" in out:
                 out = out["rows"]

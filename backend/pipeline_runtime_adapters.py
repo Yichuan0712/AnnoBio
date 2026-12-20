@@ -18,6 +18,8 @@ if __package__:
     from .run_output_schema import (
         build_output_model,
         build_table_output_model,
+        field_enum_source,
+        row_allowed_values,
         run_structured_output_is_empty,
     )
 else:
@@ -27,6 +29,8 @@ else:
     from run_output_schema import (
         build_output_model,
         build_table_output_model,
+        field_enum_source,
+        row_allowed_values,
         run_structured_output_is_empty,
     )
 
@@ -141,11 +145,13 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     schema = config["output_schema"]
     fields = list(schema.get("fields") or [])
     return_shape = str(schema.get("return_shape") or "single")
-    if return_shape == "table":
-        row_model = build_output_model(fields)
-        response_model = build_table_output_model(row_model)
-    else:
-        response_model = build_output_model(fields)
+
+    def model_for(allowed: dict | None = None):
+        row_model = build_output_model(fields, allowed)
+        return build_table_output_model(row_model) if return_shape == "table" else row_model
+
+    response_model = model_for()
+    per_row_enum = any(field_enum_source(field) for field in fields)
 
     template = str(config.get("prompt") or "").strip()
     mapping = dict(config.get("input_mapping") or {})
@@ -191,6 +197,14 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     params = dict(settings.get("run_params") or {})
     extra = {"params": params} if params else {}
 
+    def lookup(row: dict[str, Any]):
+        def cell(source: str, _key: str = ""):
+            column = mapping.get(source) or (source if source in table["headers"] else None)
+            if column is None:
+                raise KeyError(source)
+            return row.get(column)
+        return cell
+
     def one(item: tuple[int, dict[str, Any]]) -> tuple[int, list[dict], str | None]:
         index, row = item
         if cancel_event.is_set():
@@ -198,6 +212,7 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
         try:
             values = {name: row.get(column) for name, column in mapping.items()}
             prompt = compile_prompt_content(template, values, project_session_id)
+            row_model = model_for(row_allowed_values(fields, lookup(row))) if per_row_enum else response_model
             last_error: Exception | None = None
             for attempt in range(retries + 1):
                 if cancel_event.is_set():
@@ -205,7 +220,7 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
                 try:
                     output, _, _ = invoke(
                         provider=provider, model=model, api_key=api_key, base_url=base_url,
-                        prompt=prompt, response_model=response_model, max_tokens=max_tokens,
+                        prompt=prompt, response_model=row_model, max_tokens=max_tokens,
                         return_shape=return_shape, return_debug=True, **extra,
                     )
                     if return_shape == "table" and isinstance(output, dict) and "rows" in output:

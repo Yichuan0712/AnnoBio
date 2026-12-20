@@ -204,6 +204,11 @@ def build_json_schema(output_schema: dict[str, Any]) -> dict[str, Any]:
     for field in output_schema.get("fields") or []:
         key = str(field["key"])
         schema = dict(type_map.get(field.get("type"), type_map["str"]))
+        allowed = field.get("enum")
+        if allowed and field.get("type") == "str":
+            schema["enum"] = list(allowed)
+        elif allowed and field.get("type") == "list_str":
+            schema["items"] = {"type": "string", "enum": list(allowed)}
         if field.get("description"):
             schema["description"] = str(field["description"])
         if field.get("allow_none"):
@@ -310,8 +315,63 @@ def parse_structured_content(
             )
             if not valid:
                 raise TypeError(f'Output field "{key}" in row {row_index} does not match type {field_type}.')
+            allowed = field.get("enum")
+            if allowed:
+                outside = [item for item in (field_value if isinstance(field_value, list) else [field_value])
+                           if item not in allowed]
+                if outside:
+                    raise ValueError(f'Output field "{key}" in row {row_index} has values outside its allowed '
+                                     f'values: {", ".join(map(str, outside))}.')
         validated.append(row)
     return validated if return_shape == "table" else validated[0]
+
+
+def parse_allowed_values(cell: Any) -> list[str]:
+    """One row's allowed values: a list, a JSON array of strings, or text with one value per line (else
+    separated by ";", else by ","). Same rules as AnnoBio's run_output_schema.parse_allowed_values."""
+    if cell is None or (isinstance(cell, float) and pd.isna(cell)):
+        return []
+    if isinstance(cell, (list, tuple)):
+        items = ["" if item is None else str(item) for item in cell]
+    else:
+        text = str(cell).strip()
+        items = None
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                items = ["" if item is None else str(item) for item in parsed]
+        if items is None:
+            separator = next((sep for sep in ("\n", ";", ",") if sep in text), None)
+            items = text.split(separator) if separator else [text]
+    out: list[str] = []
+    for item in items:
+        item = item.strip()
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
+def row_output_schema(output_schema: dict[str, Any], row: dict[str, Any], input_mapping: dict[str, str]) -> dict[str, Any]:
+    """The output schema for one row: a field with enum_from_input gets that row's allowed values as enum."""
+    fields = list(output_schema.get("fields") or [])
+    if not any(field.get("enum_from_input") for field in fields):
+        return output_schema
+    resolved = []
+    for field in fields:
+        source = field.get("enum_from_input")
+        if source:
+            column = input_mapping.get(source) or source
+            if column not in row:
+                raise ValueError(f'Output field "{field["key"]}" takes its allowed values from "{source}", which this row does not have.')
+            allowed = parse_allowed_values(row.get(column))
+            if not allowed:
+                raise ValueError(f'Output field "{field["key"]}" has no allowed values in this row ("{source}" is empty).')
+            field = {**field, "enum": allowed}
+        resolved.append(field)
+    return {**output_schema, "fields": resolved}
 
 
 def _paths_from_cell(value: Any) -> list[str]:
@@ -452,10 +512,11 @@ def run_prompt_step(
         try:
             values = {name: row.get(column) for name, column in input_mapping.items()}
             content = compile_prompt_content(template, values, input_types, input_root)
+            schema = row_output_schema(output_schema, row, input_mapping)
             retries = max(0, min(5, int(model_config.get("max_retries") or 0)))
             for attempt in range(retries + 1):
                 try:
-                    result = engine.complete(content=content, output_schema=output_schema, model_config=model_config)
+                    result = engine.complete(content=content, output_schema=schema, model_config=model_config)
                     break
                 except Exception:
                     if attempt == retries:

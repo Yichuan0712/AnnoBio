@@ -18,9 +18,11 @@ from typing import Any
 if __package__:
     from .model_params import validate_run_params
     from .process_outputs import detect_process_outputs
+    from .run_output_schema import ENUM_TYPES, check_allowed_values
 else:
     from model_params import validate_run_params
     from process_outputs import detect_process_outputs
+    from run_output_schema import ENUM_TYPES, check_allowed_values
 
 
 RUN_SETTINGS = {"run_max_tokens": (256, 131072), "run_max_retries": (0, 5), "run_concurrency": (1, 10)}
@@ -366,8 +368,26 @@ class _Compiler:
             if not isinstance(examples, list):
                 self.report("INVALID_EXAMPLES", pid, "outputFormat.fields", "Output examples must be a list.")
                 examples = []
-            normalized.append({"key": key, "type": typ, "description": str(field.get("description") or ""),
-                               "examples": deepcopy(examples), "allow_none": field.get("allowNone") is True or field.get("allow_none") is True})
+            item = {"key": key, "type": typ, "description": str(field.get("description") or ""),
+                    "examples": deepcopy(examples), "allow_none": field.get("allowNone") is True or field.get("allow_none") is True}
+            # Allowed values (optional; added only when set, so older specs and fingerprints stay as they were).
+            enum = field.get("enum")
+            source = field.get("enum_from_input", field.get("enumFromInput"))
+            if enum is not None or source is not None:
+                if typ not in ENUM_TYPES:
+                    self.report("INVALID_OUTPUT_ENUM", pid, "outputFormat.fields", f"Allowed values are only for str and list_str fields; {key} is {typ}.")
+                elif enum is not None and source is not None:
+                    self.report("INVALID_OUTPUT_ENUM", pid, "outputFormat.fields", f"Give {key} either enum or enum_from_input, not both.")
+                elif enum is not None:
+                    try:
+                        item["enum"] = check_allowed_values(enum, f"enum of {key}")
+                    except ValueError as exc:
+                        self.report("INVALID_OUTPUT_ENUM", pid, "outputFormat.fields", str(exc))
+                elif not _text(source):
+                    self.report("INVALID_OUTPUT_ENUM", pid, "outputFormat.fields", f"enum_from_input of {key} must name a Prompt input or an input column.")
+                else:
+                    item["enum_from_input"] = source.strip()
+            normalized.append(item)
         if not normalized:
             self.report("EMPTY_OUTPUT_SCHEMA", pid, "outputFormat.fields", "Prompt requires at least one output field.")
         overrides = self.obj(run.get("runSettings"), rid, "runSettings")
@@ -507,6 +527,14 @@ class _Compiler:
                 # A Prompt input has no type of its own: it takes its mapped column's, so an image or
                 # PDF column's paths are sent as files. A column known only at run time stays text.
                 config["input_types"][name] = columns[column]
+        for field in config["output_schema"]["fields"]:
+            source = field.get("enum_from_input")
+            if not source or source in config["input_mapping"]:
+                continue
+            if runtime:
+                self.report("RUNTIME_ENUM_SOURCE", rid, "outputFormat.fields", f'Allowed values of {field["display"]} come from column "{source}"; checked when the data arrives.', "warning")
+            elif source not in columns:
+                self.report("MISSING_ENUM_SOURCE", rid, "outputFormat.fields", f'Allowed values of {field["display"]} come from "{source}", which is neither a Prompt input nor an input column.')
         if runtime:
             self.report("RUNTIME_INPUT_SCHEMA", rid, "inputs", "Check input columns and types against the actual upstream artifact before making model calls.", "warning")
         # Same display columns as saved Generate results. A dynamic input propagates an
