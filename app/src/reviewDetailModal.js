@@ -1661,7 +1661,7 @@ function buildReviewResultUI(overlay, options) {
         if (inputEntries.length === 0) throw new Error('No inputs found for this suggestion.');
 
         // 5. Fill template with row_input values (single-brace placeholder substitution)
-        const samples = compileReviewInputs(templateText, inputEntries);
+        const samples = compileReviewInputs(templateText, inputEntries, outputSchema?.fields);
 
         // 6. Submit run job
         const runRes = await postRun({ credential_id: credentialId, samples, output_schema: outputSchema, settings_overrides: payload.run_settings || {} }, undefined, undefined, getCurrentProjectId());

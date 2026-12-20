@@ -44,6 +44,7 @@ const COLUMN_TYPES = ['text', 'image', 'pdf'];
 const NO_INPUT_TYPES = 'Prompt inputs have no type: an input sends what its mapped column holds (an image or PDF column sends its files). Leave out input_types.';
 const OUTPUT_TYPES = ['str', 'float', 'list_str', 'list_float'];
 const RETURN_SHAPES = ['single', 'table'];
+const RUN_PARAM_NAMES = ['temperature', 'top_p', 'top_k', 'min_p', 'seed', 'presence_penalty', 'frequency_penalty', 'repetition_penalty', 'reasoning_effort'];
 
 const MATCH_FLAG_KEYS = {
   contains: 'contains',
@@ -307,6 +308,21 @@ export function planChangeSet(state, operations, ctx) {
    * An output schema from the model. A bare list is taken as the fields; for a version or an edit
    * (`base` = the current schema), whatever is left out (the fields, or the return shape) is kept.
    */
+  /** A Generate's run_params: known generation parameters (backend model_params.py checks the ranges). */
+  function checkRunParams(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) fail('run_params must be an object such as {"temperature": 0, "seed": 1}.');
+    const out = {};
+    for (const [name, item] of Object.entries(value)) {
+      if (item == null) continue;
+      if (!RUN_PARAM_NAMES.includes(name)) fail(`run_params: ${name} is not a generation parameter (${RUN_PARAM_NAMES.join(', ')}).`);
+      if (name === 'reasoning_effort' ? !['low', 'medium', 'high'].includes(item) : (typeof item !== 'number' || !Number.isFinite(item))) {
+        fail(`run_params: ${name} has an invalid value.`);
+      }
+      out[name] = item;
+    }
+    return out;
+  }
+
   function normalizeOutput(rawValue, base = null) {
     const value = Array.isArray(rawValue) ? { fields: rawValue } : rawValue;
     if (!value || typeof value !== 'object') fail('output must be {return_shape, fields}.');
@@ -332,9 +348,26 @@ export function planChangeSet(state, operations, ctx) {
         if (Array.isArray(example) || (example && typeof example === 'object')) fail(`Output field "${clean(f?.key)}" needs scalar examples.`);
         return type === 'float' ? number(example) : String(example ?? '');
       });
+      // Allowed values: enum (a fixed list) or enum_from_input (a Prompt input or input column giving each row's list).
+      const limits = {};
+      if (f?.enum != null || f?.enum_from_input != null || f?.enumFromInput != null) {
+        if (type !== 'str' && type !== 'list_str') fail(`Output field "${clean(f?.key)}": allowed values are only for str and list_str fields.`);
+        if (f?.enum != null && (f?.enum_from_input != null || f?.enumFromInput != null)) fail(`Output field "${clean(f?.key)}": give enum or enum_from_input, not both.`);
+        if (f?.enum != null) {
+          if (!Array.isArray(f.enum) || !f.enum.length || f.enum.some((v) => typeof v !== 'string' || !v.trim()) || new Set(f.enum).size !== f.enum.length) {
+            fail(`Output field "${clean(f?.key)}": enum must be a non-empty list of different strings.`);
+          }
+          limits.enum = f.enum.slice();
+        } else {
+          const source = clean(f?.enum_from_input ?? f?.enumFromInput);
+          if (!source) fail(`Output field "${clean(f?.key)}": enum_from_input must name a prompt input or an input column.`);
+          limits.enumFromInput = source;
+        }
+      }
       return {
         key: clean(f?.key), type, description: String(f?.description ?? '').trim(), examples,
         allowNone: f?.allow_none === true || f?.allowNone === true,
+        ...limits,
       };
     });
     if (!fields.length) fail('output.fields must list at least one field as {key, type, description}.');
@@ -862,6 +895,7 @@ export function planChangeSet(state, operations, ctx) {
     },
 
     add_run(op) {
+      const runParams = op.run_params != null ? checkRunParams(op.run_params) : null;
       if ('input_dataset' in op) fail('add_run reads input (a dataset, run or process) plus input_branch for a process branch; input_dataset is not used.');
       const prompt = op.prompt ? resolve(op.prompt, 'prompt', ['prompt']) : null;
       // As Create Generate in the Prompt window: the model picked beside it, else the Settings → Generate default
@@ -877,6 +911,7 @@ export function planChangeSet(state, operations, ctx) {
       if ((!prompt || !source) && Object.keys(op.input_mapping || {}).length) fail('Connect a Prompt and Data input before setting input_mapping.');
       const mapping = prompt && source ? validateMapping(prompt, source, op.input_mapping) : {};
       node.runInputToColumn = JSON.stringify(mapping);
+      if (runParams && Object.keys(runParams).length) node.runSettings = { run_params: runParams };
       if (source) setRunInputSource(next, node.nodeId, source);
       if (prompt) connect(prompt.nodeId, node.nodeId, 'prompt-to-run');
       registerRef(op, node.nodeId);
@@ -986,7 +1021,7 @@ export function planChangeSet(state, operations, ctx) {
         prompt: ['name', 'note', 'text', 'text_edits', 'output'],
         dataset: ['name', 'note', 'columns', 'rows', 'row_ids'],
         process: ['name', 'code', 'primary_input', 'primary_branch'],
-        run: ['name', 'prompt', 'input', 'input_branch', 'input_mapping', 'model'],
+        run: ['name', 'prompt', 'input', 'input_branch', 'input_mapping', 'model', 'run_params'],
         score: ['name', 'ground_truth', 'pairing', 'comparison', 'combine', 'rule_tree', 'match_code', 'exclude_row_keys', 'include_row_keys'],
         sampler: ['name', 'sampling', 'size', 'size_unit', 'rows'],
         promptReview: ['name'],
@@ -1066,6 +1101,17 @@ export function planChangeSet(state, operations, ctx) {
 
       if (node.type === 'run') {
         if (node.runPending) fail(`Generate "${before}" is running; stop it before changing it.`);
+        if ('run_params' in set) {
+          // The Generate's own generation parameters, merged over its model's from Settings (the node wins).
+          let saved = {};
+          try { saved = typeof node.runSettings === 'string' ? JSON.parse(node.runSettings || '{}') : (node.runSettings || {}); } catch (_) { saved = {}; }
+          const runParams = set.run_params == null ? {} : checkRunParams(set.run_params);
+          const { run_params: _old, ...rest } = saved && typeof saved === 'object' ? saved : {};
+          const merged = Object.keys(runParams).length ? { ...rest, run_params: runParams } : rest;
+          if (Object.keys(merged).length) node.runSettings = merged;
+          else delete node.runSettings;
+          lines.push(`Generation parameters: ${Object.keys(runParams).length ? JSON.stringify(runParams) : "the model's"}`);
+        }
         if ('model' in set) {
           // A Generate keeps the model it started with; before its first run it is still the one Create Generate sets.
           if (runResultsExist(node) || node.runCompleted === true || node.runCompleted === '1' || node.runResumable

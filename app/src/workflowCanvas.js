@@ -78,6 +78,7 @@ import { normalizePipelineNames } from './pipelineNames.js';
 import { buildSelectedRoute } from './pipelineRouteSelection.js';
 import { pipelineStepNodeIds, showPipelineOverviewModal } from './pipelineOverviewModal.js';
 import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, sameJson } from './pipelineRouteState.js';
+import { outputFieldLimits } from './runInputBuilder.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
 import { mountBackendLogPanel } from './backendLogPanel.js';
@@ -3855,6 +3856,7 @@ export function buildWorkflowCanvas(root, options = {}) {
               type: o.type || 'str',
               description: o.description,
               allow_none: o.allowNone === true || o.allow_none === true,
+              ...outputFieldLimits(o),
             })).filter((f) => (f.key || '').trim());
             if (fields.length > 0) {
               output_schema = {

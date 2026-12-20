@@ -41,16 +41,48 @@ export function compileInput(template, values) {
   return { content: content.length ? content : [{ type: 'text', text: '' }] };
 }
 
-export function compileRows(template, headers, rows, mapping) {
+/**
+ * An output field's allowed values as POST /api/run takes them: `enum` (a fixed list) or
+ * `enum_from_input` (a Prompt input, else an input column, whose cell gives each row's list).
+ */
+export function outputFieldLimits(field) {
+  const source = String(field?.enum_from_input ?? field?.enumFromInput ?? '').trim();
+  return {
+    ...(Array.isArray(field?.enum) && field.enum.length ? { enum: field.enum.slice() } : {}),
+    ...(source ? { enum_from_input: source } : {}),
+  };
+}
+
+/** The sample's enum_values ({field key: the cell}) for fields whose allowed values come from the row. */
+function withEnumValues(sample, fields, cellFor) {
+  const values = {};
+  for (const field of fields || []) {
+    const source = outputFieldLimits(field).enum_from_input;
+    if (!source) continue;
+    const cell = cellFor(source);
+    if (cell !== undefined) values[field.key] = Array.isArray(cell) || typeof cell === 'string' ? cell : String(cell ?? '');
+  }
+  return Object.keys(values).length ? { ...sample, enum_values: values } : sample;
+}
+
+export function compileRows(template, headers, rows, mapping, fields = []) {
   return rows.map((row) => {
-    try { return compileInput(template, inputValues(headers, row, mapping)); }
-    catch (error) { return { content: [], error: error.message }; }
+    try {
+      const sample = compileInput(template, inputValues(headers, row, mapping));
+      return withEnumValues(sample, fields, (source) => {
+        const column = mapping?.[source] || (headers.includes(source) ? source : null);
+        const index = column == null ? -1 : headers.indexOf(column);
+        return index < 0 ? undefined : row[index];
+      });
+    } catch (error) { return { content: [], error: error.message }; }
   });
 }
 
-export function compileReviewInputs(template, entries) {
+export function compileReviewInputs(template, entries, fields = []) {
   return entries.map(([, { row }]) => {
-    try { return compileInput(template, row.row_input || {}); }
-    catch (error) { return { content: [], error: error.message }; }
+    try {
+      const values = row.row_input || {};
+      return withEnumValues(compileInput(template, values), fields, (source) => values[source]);
+    } catch (error) { return { content: [], error: error.message }; }
   });
 }

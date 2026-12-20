@@ -183,3 +183,22 @@ test('the summary names a step input by the step it reads', async () => {
   const pipelines = (await buildWorkspaceSummary(state, { extractInputFields })).split('\n\n')[0];
   assert.match(pipelines, /1\. Generate: "Extract" \[p\] by Generate "Generate" \[r\] on "Raw"\n {2}2\. Process: "Clean" \[clean\] reading the output of "Extract"/);
 });
+
+test('a Generate can carry its own generation parameters and output fields their allowed values', () => {
+  const added = plan([addRun({ run_params: { temperature: 0, seed: 7 } })]);
+  const node = added.state.nodes.find((item) => item.nodeId === added.refs.$run);
+  assert.deepEqual(node.runSettings, { run_params: { temperature: 0, seed: 7 } });
+  const updated = plan([{ op: 'update', node: 'r', set: { run_params: { top_p: 0.5 } } }]);
+  assert.deepEqual(updated.state.nodes.find((item) => item.nodeId === 'r').runSettings, { run_params: { top_p: 0.5 } });
+  const cleared = plan([{ op: 'update', node: 'r', set: { run_params: null } }]);
+  assert.equal(cleared.state.nodes.find((item) => item.nodeId === 'r').runSettings, undefined);
+  assert.throws(() => plan([addRun({ run_params: { max_tokens: 5 } })]), ChangeSetError);
+  const prompt = plan([{ op: 'add_prompt', ref: '$p', name: 'Pick', text: 'Pick from {text}', output: { return_shape: 'single', fields: [
+    { key: 'label', type: 'str', description: 'yes or no', enum: ['yes', 'no'] },
+    { key: 'gene', type: 'list_str', description: 'genes', enum_from_input: 'text' }] } }]);
+  const fields = prompt.state.nodes.find((item) => item.nodeId === prompt.refs.$p).outputFormat.fields;
+  assert.deepEqual(fields[0].enum, ['yes', 'no']);
+  assert.equal(fields[1].enumFromInput, 'text');
+  assert.throws(() => plan([{ op: 'add_prompt', ref: '$p', name: 'Bad', text: 'x {text}', output: { return_shape: 'single', fields: [
+    { key: 'n', type: 'float', description: 'n', enum: ['1'] }] } }]), ChangeSetError);
+});

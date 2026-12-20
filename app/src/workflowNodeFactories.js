@@ -6,6 +6,7 @@ import { isTaskLocked } from './runTaskLocks.js';
 import { sourceKey } from './stepInputs.js';
 import { readSavedFrom } from './savedDatasets.js';
 import { iconDataset, iconEvaluate, iconPrompt, iconRun, iconTrash } from './icons.js';
+import { outputFieldLimits } from './runInputBuilder.js';
 
 export function formatSamplerDescription(samplerNode) {
   if (!samplerNode || !samplerNode.dataset) return '';
@@ -847,6 +848,7 @@ export function createWorkflowNodeFactories(deps = {}) {
             type: o.type || 'str',
             description: o.description,
             allow_none: o.allowNone === true || o.allow_none === true,
+            ...outputFieldLimits(o),
           })).filter((f) => (f.key || '').trim());
           if (fields.length > 0) {
             output_schema = {
@@ -1010,6 +1012,7 @@ export function createWorkflowNodeFactories(deps = {}) {
             type: o.type || 'str',
             description: o.description,
             allow_none: o.allowNone === true || o.allow_none === true,
+            ...outputFieldLimits(o),
           })).filter((f) => (f.key || '').trim());
           if (fields.length > 0) {
             output_schema = { return_shape: promptNode.dataset.promptOutputReturnShape || 'single', fields };

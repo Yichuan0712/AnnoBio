@@ -129,7 +129,7 @@ export async function runVerifyPassRate({
   throwIfAborted(signal);
 
   // Fill prompts
-  const samples = compileReviewInputs(templateText, inputEntries);
+  const samples = compileReviewInputs(templateText, inputEntries, outputSchema?.fields);
 
   // Submit run
   const runRes = await postRun({ credential_id: credentialId, samples, output_schema: outputSchema, settings_overrides: runSettings }, signal, undefined, getCurrentProjectId());

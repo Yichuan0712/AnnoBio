@@ -6,7 +6,7 @@ import {
 import { rebuildWorkingFromApplied } from './reviewWorkingText.js';
 import { applyScoreMappingEdits } from './scoreMappingEdits.js';
 import { isScoreInputSideRuleKey } from './scoreRunGtPairing.js';
-import { compileRows } from './runInputBuilder.js';
+import { compileRows, outputFieldLimits } from './runInputBuilder.js';
 import { postRun } from './runClient.js';
 import { getCurrentProjectId } from './currentProject.js';
 import { imageCell } from './datasetContent.js';
@@ -365,6 +365,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
         type: field?.type || 'str',
         description: field?.description,
         allow_none: field?.allowNone ?? field?.allow_none ?? false,
+        ...outputFieldLimits(field),
       })),
     };
     if (!outputSchema.fields.length) {
@@ -435,7 +436,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
       };
     }
 
-    const samples = compileRows(templateText, headers, rowsToRun, runInputToColumn);
+    const samples = compileRows(templateText, headers, rowsToRun, runInputToColumn, outputSchema.fields);
     let historyRecord = historySession ? (await historySession.reserve(getCanvasState(), normalizedRunNodeId, { fresh: startFresh })).record : null;
     if (historyRecord) node.dataset.historyRecordId = historyRecord.id;
     if (historyRecord) {
@@ -1091,6 +1092,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
         type: field.type || 'str',
         description: field.description,
         allow_none: field.allowNone === true || field.allow_none === true,
+        ...outputFieldLimits(field),
       })).filter((field) => (field.key || '').trim());
       if (fields.length > 0) {
         outputSchema = {
@@ -1443,6 +1445,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
         type: field.type || 'str',
         description: field.description,
         allow_none: field.allowNone === true || field.allow_none === true,
+        ...outputFieldLimits(field),
       })).filter((field) => (field.key || '').trim());
       if (fields.length > 0) {
         outputSchema = {

@@ -121,7 +121,7 @@ export async function verifyReviewSuggestion({
       throw new Error('No inputs found for this suggestion.');
     }
 
-    const samples = compileReviewInputs(templateText, inputEntries);
+    const samples = compileReviewInputs(templateText, inputEntries, outputSchema?.fields);
     const finalData = await runPromptsAndWaitForResults({
       apiBase,
       credentialId,
