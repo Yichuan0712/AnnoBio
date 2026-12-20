@@ -100,6 +100,12 @@ class PrefillTest(unittest.TestCase):
         self.assertEqual(out["model"], "gpt-4o-mini")
         self.assertLessEqual(out["settings"]["run_max_tokens"], out["output_limit"] or 10 ** 9)
 
+    def test_new_optimize_method_comes_from_settings_when_still_registered(self):
+        with mock.patch.object(main, "_load_settings", return_value={**LEGACY, "default_review_method": "gepa"}):
+            self.assertEqual(main.prefill_node_settings(main.NodePrefillRequest(type="score"))["method"], "gepa")
+        with mock.patch.object(main, "_load_settings", return_value={**LEGACY, "default_review_method": "gone"}):
+            self.assertEqual(main.prefill_node_settings(main.NodePrefillRequest(type="score"))["method"], "annobio_engine_v2")
+
     def test_api_saved_project_nodes_are_prefilled(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(project_store, "PROJECTS_DIR", Path(tmp)), \
                 mock.patch.object(main, "_load_credentials", return_value=[]), \

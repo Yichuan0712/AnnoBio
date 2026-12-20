@@ -172,10 +172,11 @@ PROCESS_DF_JOBS_FILE = DATA_DIR / "process_df_jobs.json"
 PIPELINE_RUNS_DIR = DATA_DIR / "pipeline_runs"
 
 DEFAULT_SETTINGS = {
+    # No longer set in Settings (each Generate / Optimize has its own model, NODE_SETTINGS_DESIGN_CN.md);
+    # kept so a project saved before that can take them into its nodes once (node_settings.migrate_state).
     "default_run_credential_id": "",
     "default_review_credential_id": "",
-    # Used by the Agent window's chat. Blank = fall back to default_review_credential_id (see
-    # agentChatSession.js's loadAgentCredential) so upgrading doesn't silently break existing chats.
+    # The Agent window's chat model (Settings → Agent).
     "default_agent_credential_id": "",
     # The Agent model's context window in tokens; 0 = auto (the model registries, else
     # AGENT_FALLBACK_CONTEXT_TOKENS). Sizes the chat history the Agent sends (/api/agent/context).
@@ -1249,10 +1250,12 @@ def _prefill_node(node_type: str, credential_id: str, current) -> dict:
     """{settings, notes, supported_params, output_limit, model} for a new node (node_settings prefill_*)."""
     settings = _load_settings()
     if node_type == "score":
-        from review_methods import DEFAULT_REVIEW_METHOD_ID
+        from review_methods import DEFAULT_REVIEW_METHOD_ID, REGISTRY
 
+        # Settings' method for new nodes when it is still registered, else the default method.
+        method = str(settings.get("default_review_method") or "").strip()
         return {"settings": node_settings.prefill_review_settings(current, settings), "notes": [],
-                "method": DEFAULT_REVIEW_METHOD_ID}
+                "method": method if method in REGISTRY else DEFAULT_REVIEW_METHOD_ID}
     cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None) if credential_id else None
     supported = _supported_param_names(cred) if cred else None
     limit = _credential_output_limit(cred) if cred else None

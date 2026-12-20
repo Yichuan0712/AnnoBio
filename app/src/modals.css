@@ -9549,3 +9549,6 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .credential-mapping-row .dataset-meta-input { width: 100%; box-sizing: border-box; }
 .credential-mapping-nodes { display: block; font-weight: 400; font-size: 12px; color: var(--text-muted); }
 .modal-overlay--credential-mapping .modal-footer-actions { gap: 8px; }
+/* Settings → Generate / Optimize: section headings ("Defaults for new nodes", "Concurrency"). */
+.settings-section-title { margin: 14px 0 2px; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.settings-defaults-note { margin-top: 2px; }

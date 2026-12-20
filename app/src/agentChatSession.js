@@ -475,8 +475,8 @@ async function loadAgentCredential() {
     fetch(`${API_BASE}/api/credentials`).then((res) => (res.ok ? res.json() : [])),
     fetch(`${API_BASE}/api/settings`).then((res) => (res.ok ? res.json() : null)),
   ]);
-  const agentId = String(settings?.default_agent_credential_id || '').trim()
-    || String(settings?.default_review_credential_id || '').trim();
+  // The Agent's own model (Settings → Agent); there is no default Optimize model to fall back to.
+  const agentId = String(settings?.default_agent_credential_id || '').trim();
   const credential = Array.isArray(credentials)
     ? credentials.find((item) => item && item.id === agentId)
     : null;
