@@ -22,7 +22,8 @@ class PipelineExportApiTests(unittest.TestCase):
             response = main.export_python_pipeline(request, body)
         self.assertEqual(response.body, b"zip")
         self.assertEqual(build.call_args.kwargs["input_dataset_ids"], ["start"])
-        self.assertEqual(build.call_args.kwargs["run_max_retries"], 0)
+        # Node settings: what a Generate leaves out takes the built-in value, not Settings' 0.
+        self.assertEqual(build.call_args.kwargs["run_max_retries"], 2)
         self.assertEqual(response.media_type, "application/zip")
 
     def test_legacy_request_and_compile_error(self):

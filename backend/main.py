@@ -81,7 +81,9 @@ from llm import (
 )
 import llm_usage
 from model_params import param_fields, validate_run_params
-from model_settings import clean_model_settings, settings_for_model, validate_model_settings, with_node_overrides
+from model_settings import clean_model_settings, settings_for_model, validate_model_settings
+import node_settings
+from node_settings import REVIEW_NODE_DEFAULTS, RUN_NODE_DEFAULTS, review_settings_for, run_settings_for
 from pipeline_export import PipelineExportError, build_pipeline_archive
 from pipeline_runner import (
     PipelineCompileFailure,
@@ -102,6 +104,9 @@ from project_store import (
 app = FastAPI()
 app.include_router(asset_router)
 app.include_router(project_router)
+# Nodes saved through PUT /api/projects/{id} get the same prefill as in the app (node_settings.py).
+import project_store as _project_store  # noqa: E402
+_project_store.STATE_PREFILL = lambda state: _prefill_state(state)
 app.include_router(agent_web_router)
 
 BACKEND_HOST = os.environ.get("PROMPT_STUDIO_BACKEND_HOST", "127.0.0.1")
@@ -350,6 +355,9 @@ RUN_SETTINGS_OVERRIDE_KEYS = frozenset({"run_max_tokens", "run_max_retries", "ru
 REVIEW_SETTINGS_OVERRIDE_KEYS = frozenset({
     "review_max_tokens",
     "review_max_failed_rows",
+    "optimization_max_trials",
+    "engine_exploration",
+    "engine_few_shot",
     "gepa_max_iterations",
     "miprov2_num_trials",
     "bootstrap_fewshot_num_candidates",
@@ -619,12 +627,8 @@ def _save_settings(data: dict) -> None:
 
 
 def _resolve_review_method_id(explicit: str | None, settings: dict | None = None) -> str:
-    """Explicit per-request id wins; else the configured default_review_method; else registry picks its own default."""
-    explicit = (explicit or "").strip()
-    if explicit:
-        return explicit
-    st = settings if settings is not None else _load_settings()
-    return str(st.get("default_review_method") or "").strip()
+    """The Score node's method; without one the registry's default (never Settings: node_settings.py)."""
+    return (explicit or "").strip()
 
 
 def _load_credentials() -> list[dict]:
@@ -773,9 +777,10 @@ def export_python_pipeline(request: Request, body: PipelineExportRequest):
             route=body.route,
             input_dataset_ids=body.input_dataset_ids,
             name=body.name,
-            run_max_tokens=int(settings.get("run_max_tokens") or DEFAULT_SETTINGS["run_max_tokens"]),
+            # A Generate's own values; what it leaves out takes the built-in defaults (node_settings.py).
+            run_max_tokens=RUN_NODE_DEFAULTS["run_max_tokens"],
             run_concurrency=int(settings.get("run_concurrency") or DEFAULT_SETTINGS["run_concurrency"]),
-            run_max_retries=int(settings.get("run_max_retries", DEFAULT_SETTINGS["run_max_retries"])),
+            run_max_retries=RUN_NODE_DEFAULTS["run_max_retries"],
             author_name=unquote(request.headers.get("X-AnnoBio-User-Name", "")),
         )
     except PipelineExportError as exc:
@@ -1217,6 +1222,98 @@ def credential_run_params(credential_id: str):
     if not cred:
         raise HTTPException(status_code=404, detail="Credential not found")
     return {"params": param_fields(_supported_param_names(cred) or [])}
+
+
+# ---------- Node settings: prefill new nodes, migrate older projects (node_settings.py) ----------
+
+
+def _credential_output_limit(item: dict) -> int | None:
+    """The model's output limit in tokens from LiteLLM's model info, or None when it is not known."""
+    if hosted_model.is_builtin(item) or _credential_provider(item) == "openrouter":
+        return None
+    if _credential_base_url(item) and _credential_provider(item) not in DEFAULT_BASE_URLS_BY_PROVIDER:
+        return None
+    import litellm
+
+    from llm import _resolve_model_name
+
+    try:
+        info = litellm.get_model_info(_resolve_model_name(_credential_provider(item), _credential_model(item)))
+    except Exception:
+        return None
+    value = info.get("max_output_tokens") or info.get("max_tokens")
+    return int(value) if value else None
+
+
+def _prefill_node(node_type: str, credential_id: str, current) -> dict:
+    """{settings, notes, supported_params, output_limit, model} for a new node (node_settings prefill_*)."""
+    settings = _load_settings()
+    if node_type == "score":
+        return {"settings": node_settings.prefill_review_settings(current, settings), "notes": []}
+    cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None) if credential_id else None
+    supported = _supported_param_names(cred) if cred else None
+    limit = _credential_output_limit(cred) if cred else None
+    filled, notes = node_settings.prefill_run_settings(current, settings, supported_params=supported, output_limit=limit)
+    return {"settings": filled, "notes": notes, "supported_params": supported, "output_limit": limit,
+            "model": _credential_model(cred) if cred else None}
+
+
+def _prefill_state(state: dict) -> dict:
+    """A state saved through the API (marked nodeSettingsVersion 1): nodes missing settings get the same
+    prefill as in the app, so the API and the app make the same nodes."""
+    for node in state.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        if node.get("type") == "run":
+            current = node.get("runSettings")
+            parsed = node_settings._parse(current)
+            if all(parsed.get(key) is not None for key in node_settings.RUN_NODE_KEYS) and (
+                    "run_params" in parsed or not node.get("runCredentialId")):
+                continue
+            result = _prefill_node("run", str(node.get("runCredentialId") or ""), current)
+            node["runSettings"] = result["settings"]
+            if result.get("model") and not node.get("runModel"):
+                node["runModel"] = result["model"]
+        elif node.get("type") == "score":
+            parsed = node_settings._parse(node.get("reviewSettings"))
+            if all(parsed.get(key) is not None for key in node_settings.REVIEW_NODE_KEYS):
+                continue
+            node["reviewSettings"] = _prefill_node("score", "", node.get("reviewSettings"))["settings"]
+    return state
+
+
+class NodePrefillRequest(BaseModel):
+    type: Literal["run", "score"] = "run"
+    credential_id: str = ""
+    settings: dict | None = None
+
+
+@app.post("/api/node-settings/prefill")
+def prefill_node_settings(body: NodePrefillRequest):
+    """A new node's settings as the app's settings window prefills them: what `settings` already has,
+    Settings' defaults for new nodes, temperature 0 and seed 42 when the model takes them, Max tokens
+    lowered to the model's output limit when known (notes say so)."""
+    return _prefill_node(body.type, body.credential_id.strip(), body.settings or {})
+
+
+class NodeMigrateRequest(BaseModel):
+    state: dict
+
+
+@app.post("/api/node-settings/migrate")
+def migrate_node_settings(body: NodeMigrateRequest):
+    """For a project saved before node settings: the state with each Generate / Score node given the
+    Settings values it used to read (only where it has none), and the list of what was written."""
+    state, written = node_settings.migrate_state(body.state, _load_settings())
+    return {"state": state, "written": written}
+
+
+@app.get("/api/run-params")
+def all_run_params():
+    """Every generation parameter a Generate can set (for a node whose model is not chosen yet)."""
+    from model_params import PARAM_SPECS
+
+    return {"params": param_fields(list(PARAM_SPECS))}
 
 
 def _credential_param_support(credential_id: str) -> list[str] | None:
@@ -1860,10 +1957,14 @@ def _do_run_work(
             output_fields.append({"display": display, "key": name})
 
         total = len(prompts)
-        run_settings = with_node_overrides(settings_for_model(_load_settings(), credential_id), settings_overrides)
-        run_max_tokens = run_settings.get("run_max_tokens") or DEFAULT_SETTINGS["run_max_tokens"]
-        run_params = dict(run_settings.get("run_params") or {})  # Settings → Generate, this model's own
+        # Only the Generate node's values (its settings_overrides), built-in defaults for what it leaves out;
+        # concurrency from Settings (node_settings.py). Settings → Generate is not read.
+        run_settings = run_settings_for(_load_settings(), credential_id, settings_overrides)
+        run_max_tokens = run_settings["run_max_tokens"]
+        run_params = dict(run_settings.get("run_params") or {})
         with _run_jobs_lock:
+            # The settings this run used, for the run record (node_settings.py).
+            _run_jobs[run_id]["effective_settings"] = node_settings.effective_run_summary(cred, credential_id, run_settings)
             _run_jobs[run_id]["total"] = total
             _run_jobs[run_id]["completed"] = 0
             _run_jobs[run_id]["results"] = []
@@ -2065,6 +2166,7 @@ def _do_run_work(
                 "completed": completed,
                 "total": total,
                 **usage_fields(),
+                "effective_settings": node_settings.effective_run_summary(cred, credential_id, run_settings),
             }
         _persist_run_jobs()
     except Exception as e:
@@ -2133,7 +2235,7 @@ def get_run_result(run_id: str):
         output_fields = job.get("output_fields") or []
         job_error = job.get("error")
         # Token usage per input row and in total (absent on jobs from before it was recorded).
-        usage = {key: job[key] for key in ("usage", "row_usage") if key in job}
+        usage = {key: job[key] for key in ("usage", "row_usage", "effective_settings") if key in job}
     if status == "running":
         from fastapi.responses import JSONResponse
         return JSONResponse(
@@ -2254,14 +2356,15 @@ def get_review_result(review_id: str):
         status = job.get("status")
         events = (job.get("events") or [])[:]
         error = job.get("error")
+        extra = {"effective_settings": job["effective_settings"]} if job.get("effective_settings") else {}
     if status == "running":
         from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=202, content={"status": "running", "events": events})
+        return JSONResponse(status_code=202, content={"status": "running", "events": events, **extra})
     if status == "cancelled":
-        return {"status": "cancelled", "events": events}
+        return {"status": "cancelled", "events": events, **extra}
     if error:
-        return {"status": "done", "error": error, "events": events}
-    return {"status": "done", "events": events}
+        return {"status": "done", "error": error, "events": events, **extra}
+    return {"status": "done", "events": events, **extra}
 
 
 @app.get("/api/review/result/by-node/{review_node_id}")
@@ -3855,8 +3958,8 @@ def _engine_task_hooks(body: ReviewRequest, st: dict) -> dict:
     cred = _credential_for_task(cred, "generate")
     if not cred.get("api_key"):
         return {}
-    # The same settings a Run (and so Verify) uses: this model's settings, then the Generate node's overrides.
-    run_settings = with_node_overrides(settings_for_model(_load_settings(), body.run_credential_id), body.run_settings)
+    # The same settings a Run (and so Verify) uses: the Generate node's own (node_settings.py).
+    run_settings = run_settings_for(_load_settings(), body.run_credential_id, body.run_settings)
     run_row = make_row_runner(provider=_credential_provider(cred), model=_credential_model(cred) or "",
                               api_key=cred.get("api_key", ""), base_url=_credential_base_url(cred),
                               output_schema=body.output_schema, run_settings=run_settings,
@@ -3907,18 +4010,23 @@ def _do_review_work(review_id: str, body: ReviewRequest) -> None:
 
         from review_methods import get_review_method
 
-        st = {**settings_for_model(_load_settings(), body.credential_id), **(body.settings_overrides or {})}
+        # The Score node's own Optimize settings, built-in defaults for what it leaves out (node_settings.py).
+        st = review_settings_for(_load_settings(), body.settings_overrides)
         review_method = get_review_method(_resolve_review_method_id(body.review_method, st))
 
         provider = _credential_provider(cred)
         model = _credential_model(cred) or ""
         base_url = _credential_base_url(cred)
-        max_tokens = int(st.get("review_max_tokens") or DEFAULT_SETTINGS["review_max_tokens"])
+        max_tokens = int(st.get("review_max_tokens") or REVIEW_NODE_DEFAULTS["review_max_tokens"])
         try:
-            max_failed = int(st.get("review_max_failed_rows") or DEFAULT_SETTINGS["review_max_failed_rows"])
+            max_failed = int(st.get("review_max_failed_rows") or REVIEW_NODE_DEFAULTS["review_max_failed_rows"])
         except (TypeError, ValueError):
             max_failed = DEFAULT_SETTINGS["review_max_failed_rows"]
         max_failed = max(1, min(200, max_failed))
+        with _review_jobs_lock:
+            if review_id in _review_jobs:
+                _review_jobs[review_id]["effective_settings"] = node_settings.effective_review_summary(
+                    cred, body.credential_id, review_method.id, st)
 
         if review_method.id == "annobio_engine_v2" and st.get("engine_few_shot", True):
             try:
@@ -3968,6 +4076,7 @@ def _do_review_work(review_id: str, body: ReviewRequest) -> None:
 
 class OptimizationSegmentsRequest(BaseModel):
     credential_id: str = Field(..., description="Credential id (LLM used for generation)")
+    review_max_tokens: int | None = Field(default=None, ge=256, le=131072, description="The Score node's Optimize Max tokens")
     old_sentence: str = Field(default="", description="Original sentence (context)")
     new_sentence: str = Field(..., description="Improved sentence to split into segments")
     improvement_rationale: str = Field(default="", description="Why this change was proposed")
@@ -3977,6 +4086,7 @@ class OptimizationSegmentsRequest(BaseModel):
 
 class OptimizationCandidatesRequest(BaseModel):
     credential_id: str = Field(..., description="Credential id (LLM used for generation)")
+    review_max_tokens: int | None = Field(default=None, ge=256, le=131072, description="The Score node's Optimize Max tokens")
     old_sentence: str = Field(default="")
     new_sentence: str = Field(..., description="Full improved sentence")
     improvement_rationale: str = Field(default="")
@@ -4004,8 +4114,7 @@ def optimization_segments(body: OptimizationSegmentsRequest):
         raise HTTPException(status_code=400, detail="Missing API key")
     provider = _credential_provider(cred)
     base_url = _credential_base_url(cred)
-    settings = settings_for_model(_load_settings(), body.credential_id)
-    max_tokens = settings.get("review_max_tokens") or DEFAULT_SETTINGS["review_max_tokens"]
+    max_tokens = body.review_max_tokens or REVIEW_NODE_DEFAULTS["review_max_tokens"]  # the Score node's
     _safe_print(_HL + "[Optimization] POST /segments" + _R + f"  model={model}  new_sentence={body.new_sentence[:80]!r}")
     try:
         segments = compositional_optimization_segments(
@@ -4042,8 +4151,7 @@ def optimization_candidates(body: OptimizationCandidatesRequest):
         raise HTTPException(status_code=400, detail="Missing API key")
     provider = _credential_provider(cred)
     base_url = _credential_base_url(cred)
-    settings = settings_for_model(_load_settings(), body.credential_id)
-    max_tokens = settings.get("review_max_tokens") or DEFAULT_SETTINGS["review_max_tokens"]
+    max_tokens = body.review_max_tokens or REVIEW_NODE_DEFAULTS["review_max_tokens"]  # the Score node's
     _safe_print(_HL + "[Optimization] POST /candidates" + _R + f"  model={model}  segment={body.segment_text[:60]!r}")
     try:
         candidates = compositional_optimization_segment_candidates(

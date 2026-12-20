@@ -164,11 +164,12 @@ class SendingTest(unittest.TestCase):
 
 
 class RunPathsTest(unittest.TestCase):
-    def test_a_pipeline_job_gets_the_models_params_and_sends_them(self):
+    def test_a_pipeline_job_sends_only_the_nodes_params(self):
+        # Node settings (NODE_SETTINGS_DESIGN_CN.md): the model's run_params in Settings are not read.
         job = {"config": {"settings": {"run_max_tokens": 1024}}}
         settings = {"model_settings": {"cred": {"run_params": {"top_p": 0.5}}}}
         pipeline_runner._apply_model_settings(job, settings, "cred", {})
-        self.assertEqual(job["config"]["settings"]["run_params"], {"top_p": 0.5})
+        self.assertNotIn("run_params", job["config"]["settings"])
 
         seen = {}
 

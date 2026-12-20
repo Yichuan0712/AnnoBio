@@ -305,12 +305,21 @@ def get_project(project_id: str):
     return {"id": project_id, "name": (data.get("meta") or {}).get("name"), "state": state}
 
 
+# Set by main.py: fills missing node settings of a state that is on node settings (nodeSettingsVersion 1).
+STATE_PREFILL = None
+
+
 @router.put("/{project_id}")
 def save_project(project_id: str, body: ProjectSave):
     with _lock:
         data = _read_project(project_id)
         state = dict(body.state or {})
         state.pop("assets", None)
+        if STATE_PREFILL and state.get("nodeSettingsVersion") == 1:
+            try:
+                state = STATE_PREFILL(state)
+            except Exception:  # never lose a save over a prefill
+                pass
         # Mirrors projectAssets.js's save(): a state with no nodes is treated as a fresh
         # project and drops any previously tracked assets rather than keeping stale ones.
         assets = (data.get("assets") or {}) if state.get("nodes") else {}

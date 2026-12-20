@@ -87,7 +87,8 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(job["config"]["settings"]["run_params"], {"temperature": 0, "seed": 1})
         settings = {"model_settings": {"cred": {"run_params": {"temperature": 0.7, "top_p": 0.5}}}}
         pipeline_runner._apply_model_settings(job, settings, "cred", {"run_params": {"temperature": 0, "seed": 1}})
-        self.assertEqual(job["config"]["settings"]["run_params"], {"temperature": 0, "top_p": 0.5, "seed": 1})
+        # Only the node's own (node settings): the model's top_p from Settings is not sent.
+        self.assertEqual(job["config"]["settings"]["run_params"], {"temperature": 0, "seed": 1})
 
 
 class CompileTest(unittest.TestCase):
@@ -149,8 +150,10 @@ class RunPathsTest(unittest.TestCase):
                 mock.patch.object(main, "_persist_run_jobs"), mock.patch.object(main, "_safe_print"):
             main._do_run_work("rp-test", "cred", ["prompt"], {"fields": [{"key": "answer", "type": "str"}]},
                               None, {"run_params": {"temperature": 0, "seed": 4}})
-        self.assertEqual(seen, [{"temperature": 0.0, "top_p": 0.8, "seed": 4}])
+        self.assertEqual(seen, [{"temperature": 0.0, "seed": 4}])
         self.assertEqual(main._run_jobs["rp-test"]["status"], "done")
+        effective = main._run_jobs["rp-test"]["effective_settings"]
+        self.assertEqual((effective["model"], effective["run_params"], effective["run_max_tokens"]), ("gpt-x", {"temperature": 0, "seed": 4}, 8192))
 
 
 class SupportedParamsTest(unittest.TestCase):

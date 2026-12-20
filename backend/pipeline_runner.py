@@ -25,7 +25,7 @@ from typing import Any, Callable
 
 if __package__:
     from .llm_usage import sum_usage, without_requests
-    from .model_settings import settings_for_model
+    from .node_settings import RUN_NODE_DEFAULTS, effective_run_summary, run_settings_for
     from .pipeline_compile import compile_pipeline
     from .pipeline_runtime_adapters import (
         PipelineJobCancelled,
@@ -36,7 +36,7 @@ if __package__:
     )
 else:
     from llm_usage import sum_usage, without_requests
-    from model_settings import settings_for_model
+    from node_settings import RUN_NODE_DEFAULTS, effective_run_summary, run_settings_for
     from pipeline_compile import compile_pipeline
     from pipeline_runtime_adapters import (
         PipelineJobCancelled,
@@ -126,10 +126,9 @@ def _accepts_kwarg(function: Callable, name: str) -> bool:
 
 
 def _apply_model_settings(job: dict, settings: dict, credential_id: str, node_overrides: Any) -> None:
-    """The Generate's model's own Max tokens / Concurrency (Settings, "Per model") replace the shared
-    values the compiler used; settings a Generate node saved for itself still win. The generation
-    parameters (run_params) are the model's from Settings with the node's own (runSettings.run_params,
-    which the compiler put in the job) merged over them per parameter: the node's value wins."""
+    """Only the Generate node's own values run (node_settings.py): the compiler took Max tokens, Max
+    retries and run_params from the node (built-in defaults for what it leaves out). Concurrency is the
+    one setting from Settings: the model's own there, else the shared one, unless the node set it."""
     if isinstance(node_overrides, str):
         try:
             node_overrides = json.loads(node_overrides or "{}")
@@ -137,17 +136,11 @@ def _apply_model_settings(job: dict, settings: dict, credential_id: str, node_ov
             node_overrides = {}
     if not isinstance(node_overrides, dict):
         node_overrides = {}
-    own = settings_for_model(settings, credential_id)
     config = job["config"]
-    params = {**own["run_params"], **((config.get("settings") or {}).get("run_params") or {})}
-    if params:
-        config.setdefault("settings", {})["run_params"] = params
-    for key in ("run_max_tokens", "run_concurrency"):
-        if key in node_overrides or own.get(key) is None:
-            continue
-        config.setdefault("settings", {})[key] = own[key]
-        if key in (config.get("unresolved_settings") or []):
-            config["unresolved_settings"] = [item for item in config["unresolved_settings"] if item != key]
+    if "run_concurrency" not in node_overrides:
+        config.setdefault("settings", {})["run_concurrency"] = run_settings_for(settings, credential_id, {})["run_concurrency"]
+        if "run_concurrency" in (config.get("unresolved_settings") or []):
+            config["unresolved_settings"] = [item for item in config["unresolved_settings"] if item != "run_concurrency"]
 
 
 class PipelineRunner:
@@ -386,7 +379,9 @@ class PipelineRunner:
     def compile(self, *, canvas_state: dict, route: list[dict], input_dataset_ids: list[str] | None,
                 mapping_policy: str = "strict") -> dict:
         settings = self.settings_loader()
-        defaults = {key: settings.get(key) for key in ("run_max_tokens", "run_max_retries", "run_concurrency")}
+        # What a Generate leaves out takes the built-in values, never Settings (node_settings.py);
+        # concurrency is the exception (speed only).
+        defaults = {**RUN_NODE_DEFAULTS, "run_concurrency": settings.get("run_concurrency")}
         return self.compiler(canvas_state=canvas_state, route=route, input_dataset_ids=input_dataset_ids,
                              run_defaults=defaults, mapping_policy=mapping_policy)
 
@@ -427,21 +422,30 @@ class PipelineRunner:
         nodes = {str(node.get("nodeId")): node for node in (canvas_state.get("nodes") or [])
                  if isinstance(node, dict)}
         settings = self.settings_loader()
-        default_credential = str(settings.get("default_run_credential_id") or "")
         bindings: dict[str, str] = {}
         resolved_credentials: dict[str, dict] = {}
         execution_models: dict[str, dict] = {}
+        effective_settings: dict[str, dict] = {}
         unsupported_params: list[dict] = []
         for job in spec["jobs"]:
             if job["type"] != "llm":
                 continue
             run_node_id = str(job["config"]["model_binding"]["run_node_id"])
-            credential_id = str((nodes.get(run_node_id) or {}).get("runCredentialId") or default_credential).strip()
+            node_name = str((nodes.get(run_node_id) or {}).get("runName") or run_node_id)
+            credential_id = str((nodes.get(run_node_id) or {}).get("runCredentialId") or "").strip()
+            # The Generate's own model only; there is no default model any more (node_settings.py).
             if not credential_id:
-                raise ValueError(f'Generate node "{run_node_id}" has no credential configured.')
+                raise PipelineCompileFailure([{
+                    "severity": "error", "code": "MISSING_MODEL", "node_id": run_node_id, "node_name": node_name,
+                    "field": "runCredentialId", "message": f'Generate "{node_name}" has no model: choose one in its settings first.'}])
             credential = self.credential_resolver(credential_id)
             if not credential:
-                raise ValueError(f'Credential "{credential_id}" was not found.')
+                model_name = str((nodes.get(run_node_id) or {}).get("runModel") or "")
+                raise PipelineCompileFailure([{
+                    "severity": "error", "code": "CREDENTIAL_NOT_FOUND", "node_id": run_node_id, "node_name": node_name,
+                    "field": "runCredentialId",
+                    "message": (f'Generate "{node_name}": its model credential{f" ({model_name})" if model_name else ""} '
+                                'is not on this computer; choose a credential in its settings.')}])
             bindings[job["id"]] = credential_id
             resolved_credentials[job["id"]] = credential
             node_params = dict((job["config"].get("settings") or {}).get("run_params") or {})
@@ -458,6 +462,10 @@ class PipelineRunner:
                                     f'it takes {", ".join(supported) or "no generation parameters"}.'),
                     })
             _apply_model_settings(job, settings, credential_id, (nodes.get(run_node_id) or {}).get("runSettings"))
+            effective_settings[job["id"]] = {
+                "node_id": run_node_id, "node_name": node_name,
+                **effective_run_summary(credential, credential_id, job["config"].get("settings") or {}),
+            }
             execution_models[job["id"]] = {
                 "model": str(credential.get("model") or credential.get("llm") or ""),
                 "provider": str(credential.get("provider") or ""),
@@ -531,6 +539,8 @@ class PipelineRunner:
             "plan": plan,
             "credential_bindings": bindings,
             "execution_models": execution_models,
+            # What each Generate ran with (node_settings.py), for the run record.
+            "effective_settings": effective_settings,
             "runtime": {
                 "python_path": str(self.settings_loader().get("python_path") or "").strip() or sys.executable,
             },
@@ -1035,6 +1045,7 @@ class PipelineRunner:
             "plan": deepcopy(run.get("plan") or {}),
             "diagnostics": deepcopy(run.get("diagnostics") or []),
             "route": deepcopy(run.get("route")),
+            "effective_settings": deepcopy(run.get("effective_settings") or {}),
             # Token usage of every Generate job's model calls (each job also has usage and row_usage).
             "usage": sum_usage(state["usage"] for state in (run.get("jobs") or []) if isinstance(state.get("usage"), dict)),
         }
