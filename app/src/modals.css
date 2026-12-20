@@ -9524,15 +9524,15 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .node-settings-form { display: flex; flex-direction: column; gap: 10px; }
 .node-settings-body { display: flex; flex-direction: column; gap: 10px; }
 .node-settings-body[hidden] { display: none; }
-/* Folded Generate settings: one line, same type as the field labels. */
+/* "Model settings ▸": a heading like "Map input columns to prompt inputs", with an arrow to fold. */
 .node-settings-fold {
-  display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 6px 8px; box-sizing: border-box;
-  border: 1px solid var(--border); border-radius: 6px; background: transparent; cursor: pointer; text-align: left;
-  font-size: 13px; font-weight: 600; color: var(--text-muted);
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  padding: 0; margin: 0; border: none; background: none; cursor: pointer; font-family: inherit;
 }
-.node-settings-fold:hover { background: var(--bg-hover, rgba(0, 0, 0, 0.04)); }
-.node-settings-fold__chevron { flex: none; width: 10px; }
-.node-settings-fold__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-settings-fold:hover { color: var(--text); }
+.node-settings-fold__chevron { font-size: 10px; }
+/* No divider above it in the Generate window (it is one section among the others there). */
+.run-detail-params-section.settings-run-params { border-top: none; padding-top: 0; margin-top: 0.75rem; }
 .node-settings-form .defaults-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

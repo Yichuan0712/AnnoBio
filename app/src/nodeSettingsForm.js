@@ -123,9 +123,9 @@ function modelOptions(credentials, selectedId) {
 /**
  * Mounts the settings form for a Generate ('run') or an Optimize ('score') node.
  * get(): {credentialId, model, method?, settings}; save({credentialId, model, method?, settings});
- * others: [{label, node (canvas-state form)}] to copy from; methods: [{id, label}] (score);
- * modelLocked: the model cannot change (the node has run). collapsible: folds to a one-line summary
- * (the Generate window), open by itself while the model is missing or something needs fixing.
+ * others: no longer shown (there is no "Copy settings from"); methods: [{id, label}] (score);
+ * modelLocked: the model cannot change (the node has run). collapsible: folds under "Model: <name>" (or "Model
+ * settings" with no model) and an arrow (the Generate window; the summary shows on hover), open by itself while the model is missing or something needs fixing.
  * Returns {refresh, setDisabled}.
  */
 export function mountNodeSettingsForm(container, { kind = 'run', get, save, others = [], methods = [], modelLocked = false, collapsible = false }) {
@@ -175,11 +175,6 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
         <select id="${uid}-method" class="dataset-meta-input node-settings-method">
           ${methods.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === state.method ? ' selected' : ''}>${escapeHtml(m.label || m.id)}</option>`).join('')}
         </select></div>` : '';
-    const copyHtml = others.length ? `<div class="node-settings-copy">
-        <label class="dataset-meta-label" for="${uid}-copy">Copy settings from</label>
-        <select id="${uid}-copy" class="dataset-meta-input node-settings-copy-select"><option value="">Another node…</option>
-          ${others.map((o, i) => `<option value="${i}">${escapeHtml(o.label)}</option>`).join('')}</select>
-      </div>` : '';
     const bodyHtml = `
       <div class="defaults-field defaults-field--full">
         <label class="dataset-meta-label" for="${uid}-model">Model</label>
@@ -190,16 +185,13 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
       <div class="defaults-row">${generalHtml}</div>
       ${paramsHtml}
       ${notes.map((note) => `<p class="node-settings-note">${escapeHtml(note)}</p>`).join('')}
-      ${copyHtml}`;
+      `;
     if (collapsible) {
       const needsAttention = Boolean(status) || /run-detail-param-unsupported/.test(paramsHtml) || notes.length > 0;
       const open = userOpen ?? needsAttention;
       const summary = kind === 'run' ? foldedRunSummary(credential ? (credential.model || credential.llm) : state.model, state.settings) : '';
       container.innerHTML = `
-        <button type="button" class="node-settings-fold" aria-expanded="${open}">
-          <span class="node-settings-fold__chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
-          <span class="node-settings-fold__text">${escapeHtml(summary)}</span>
-        </button>
+        <button type="button" class="node-settings-fold dataset-meta-label" aria-expanded="${open}" title="${escapeHtml(summary)}">${escapeHtml(credential ? `Model: ${credential.model || credential.llm || credential.id}` : 'Model settings')}<span class="node-settings-fold__chevron" aria-hidden="true">${open ? '▾' : '▸'}</span></button>
         <div class="node-settings-body"${open ? '' : ' hidden'}>${bodyHtml}</div>`;
     } else {
       container.innerHTML = bodyHtml;
@@ -268,15 +260,6 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
       save({ ...state, settings: { ...state.settings, run_params: params } });
       void render();
     }));
-    container.querySelector('.node-settings-copy-select')?.addEventListener('change', (e) => {
-      const source = others[Number(e.target.value)];
-      if (!source) return;
-      const copied = copiedSettings(source.node, kind);
-      const state = current();
-      save({ ...state, ...(modelLocked ? {} : { credentialId: copied.credentialId, model: copied.model }), ...(kind === 'score' ? { method: copied.method } : {}), settings: copied.settings });
-      notes = [`Copied from ${source.label}.`];
-      void render();
-    });
   }
 
   function setDisabled(flag) {
