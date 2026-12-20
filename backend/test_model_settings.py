@@ -100,16 +100,17 @@ class PipelineModelSettingsTest(unittest.TestCase):
     def _job(self):
         return {"config": {"settings": {"run_max_tokens": 8192, "run_concurrency": 4, "run_max_retries": 2}}}
 
-    def test_only_the_models_concurrency_replaces_compiled_values(self):
-        # Node settings: Max tokens comes from the node (compiled), concurrency from Settings.
+    def test_only_the_global_concurrency_replaces_compiled_values(self):
+        # Node settings: Max tokens comes from the node (compiled), concurrency from Settings' one value;
+        # a per-model concurrency older versions saved is ignored.
         job = self._job()
-        settings = {"model_settings": {"a": {"run_max_tokens": 2048, "run_concurrency": 8}}}
+        settings = {"run_concurrency": 8, "model_settings": {"a": {"run_max_tokens": 2048, "run_concurrency": 3}}}
         _apply_model_settings(job, settings, "a", None)
         self.assertEqual(job["config"]["settings"], {"run_max_tokens": 8192, "run_concurrency": 8, "run_max_retries": 2})
 
     def test_node_settings_still_win(self):
         job = self._job()
-        settings = {"model_settings": {"a": {"run_max_tokens": 2048, "run_concurrency": 8}}}
+        settings = {"run_concurrency": 8, "model_settings": {"a": {"run_max_tokens": 2048, "run_concurrency": 3}}}
         _apply_model_settings(job, settings, "a", json.dumps({"run_max_tokens": 1000}))
         self.assertEqual(job["config"]["settings"]["run_max_tokens"], 8192)
         self.assertEqual(job["config"]["settings"]["run_concurrency"], 8)

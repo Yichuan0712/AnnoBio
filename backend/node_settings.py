@@ -43,8 +43,8 @@ NODE_SETTINGS_VERSION = 1
 
 
 def _concurrency(settings: dict, credential_id) -> int:
-    own = ((settings.get("model_settings") or {}).get(str(credential_id or "").strip()) or {}).get("run_concurrency")
-    value = own or settings.get("run_concurrency") or 4
+    # One value for every model on this computer (Settings → Generate); per-model values are no longer used.
+    value = settings.get("run_concurrency") or 4
     return min(10, max(1, int(value)))
 
 

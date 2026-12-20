@@ -233,7 +233,7 @@ Python, concurrency, Agent, External agent, NCBI, debug and the defaults for new
 - Generate window → left column, "Settings" (below the column mapping).
 - Evaluate window → results footer, "Optimize settings" (and the window that opens on Optimize prompt without a model).
 - The settings window → opens by itself for a new Generate / Evaluate.
-- Settings → Generate / Optimize → "Defaults for new nodes"; Settings → Generate → "Concurrency".
+- Settings → Generate: Max tokens, Max retries (fill in new Generates) and Concurrency (one value for every model). Settings → Optimize: the values that fill in new Evaluates. No headings, no model picker (e0adb77 follow-up).
 - Project open/import → "Choose models for this project".
 
 **Browser acceptance** (own servers on 9331–9334, a fake OpenAI-compatible endpoint on 9399 recording

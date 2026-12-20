@@ -2,7 +2,7 @@
  * A node's settings (NODE_SETTINGS_DESIGN_CN.md): what a Generate or an Optimize (Score node) runs with,
  * saved on the node and in the project. One form, shown inline in the Generate window and in the
  * settings window (openNodeSettingsDialog) that opens for a new node, a model change, or the Settings
- * button. Runs read only these values; Settings' "Defaults for new nodes" only prefill them.
+ * button. Runs read only these values; the values in Settings → Generate / Optimize only prefill them.
  *
  * Generate: model (runCredentialId + runModel), runSettings {run_max_tokens, run_max_retries, run_params}.
  *   The parameters listed are those the model takes (GET /api/credentials/{id}/run-params, as Settings did);

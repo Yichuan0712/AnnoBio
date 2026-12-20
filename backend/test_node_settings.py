@@ -39,7 +39,7 @@ class RuntimeTest(unittest.TestCase):
     def test_a_run_reads_only_the_node_and_built_in_values(self):
         out = node_settings.run_settings_for(LEGACY, "cred", {"run_params": {"seed": 1}})
         self.assertEqual((out["run_max_tokens"], out["run_max_retries"], out["run_params"]), (8192, 2, {"seed": 1}))
-        self.assertEqual(out["run_concurrency"], 3)  # the model's concurrency in Settings
+        self.assertEqual(out["run_concurrency"], 6)  # the one concurrency in Settings, for every model
         out = node_settings.run_settings_for(LEGACY, "other", {"run_max_tokens": 1000, "run_max_retries": 0, "run_concurrency": 2})
         self.assertEqual((out["run_max_tokens"], out["run_max_retries"], out["run_concurrency"], out["run_params"]), (1000, 0, 2, {}))
 

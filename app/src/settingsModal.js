@@ -786,9 +786,7 @@ export function openSettingsModal() {
                     </div>
                     <div class="review-detail-tab-panel" id="settings-panel-run" role="tabpanel" aria-labelledby="settings-tab-run" data-panel="run">
                       <div class="defaults-page-scroll">
-                          <p class="settings-tab-intro">Each Generate keeps its own model and settings, set in its settings window, so a project runs the same on any computer.</p>
-                          <h3 class="settings-section-title">Defaults for new nodes</h3>
-                          <p class="settings-tab-intro settings-defaults-note">A new Generate starts with these values; temperature 0 and seed 42 are added when its model takes them. Changing these does not affect existing nodes.</p>
+                          <p class="settings-tab-intro">Each Generate keeps its own model and settings in its settings window. Max tokens and Max retries here fill in new Generates and do not change existing ones; Concurrency is how many rows a Generate sends at once on this computer (more finishes sooner but can hit the provider's rate limits).</p>
                           <div class="defaults-row">
                             <div class="defaults-field">
                               <label class="dataset-meta-label" for="settings-run-max-tokens">Max tokens (256–131072)</label>
@@ -797,16 +795,6 @@ export function openSettingsModal() {
                             <div class="defaults-field">
                               <label class="dataset-meta-label" for="settings-run-max-retries">Max retries on error (0–5)</label>
                               <input type="number" id="settings-run-max-retries" class="dataset-meta-input" min="0" max="5" value="2" aria-label="Max retries for new Generate nodes" />
-                            </div>
-                          </div>
-                          <h3 class="settings-section-title">Concurrency</h3>
-                          <p class="settings-tab-intro">How many rows a Generate sends at once, for every project on this computer. Running more at once finishes sooner but can hit the provider's rate limits. Choose a model to give it a value of its own; with All models chosen, it is the value for models that have none of their own.</p>
-                          <div class="defaults-row">
-                            <div class="defaults-field">
-                              <label class="dataset-meta-label" for="settings-concurrency-credential">Model</label>
-                              <select id="settings-concurrency-credential" class="credentials-select dataset-meta-input" aria-label="Model whose concurrency to set">
-                                <option value="">All models</option>
-                              </select>
                             </div>
                             <div class="defaults-field">
                               <label class="dataset-meta-label" for="settings-run-concurrency">Concurrency (1–10)</label>
@@ -817,9 +805,7 @@ export function openSettingsModal() {
                     </div>
                     <div class="review-detail-tab-panel" id="settings-panel-review" role="tabpanel" aria-labelledby="settings-tab-review" data-panel="review">
                       <div class="defaults-page-scroll">
-                          <p class="settings-tab-intro">An Optimize studies the rows an Evaluate marked wrong and suggests edits to the prompt. Each Evaluate keeps its Optimize model and settings, set in its Optimize settings.</p>
-                          <h3 class="settings-section-title">Defaults for new nodes</h3>
-                          <p class="settings-tab-intro settings-defaults-note">A new Evaluate starts with these Optimize values. Larger limits can find better edits but make more model calls. Changing these does not affect existing nodes.</p>
+                          <p class="settings-tab-intro">An Optimize studies the rows an Evaluate marked wrong and suggests edits to the prompt. Each Evaluate keeps its Optimize model and settings, set in its Optimize settings. The values here fill in new Evaluates and do not change existing ones; larger limits can find better edits but make more model calls.</p>
                           <div class="defaults-row">
                             <div class="defaults-field defaults-field--full">
                               <label class="dataset-meta-label" for="settings-default-review-method">Method</label>
@@ -940,8 +926,6 @@ export function openSettingsModal() {
     </div>
   `;
 
-  // Concurrency only: which model's own value the field shows (there are no default models any more).
-  const runCredSelect = overlay.querySelector('#settings-concurrency-credential');
   const agentCredSelect = overlay.querySelector('#settings-default-agent-credential');
   // Drawn with a pill per model saying whether it works with the Agent (pillSelect.js).
   const agentModelPicker = agentCredSelect ? mountPillSelect(agentCredSelect) : null;
@@ -989,10 +973,9 @@ export function openSettingsModal() {
   let credentialIds = [];
 
   const modelFieldBindings = [
-    bindModelFields({ select: runCredSelect, inputs: { run_concurrency: runConcurrencyInp }, state: modelState }),
     bindModelFields({ select: agentCredSelect, inputs: { agent_context_tokens: agentContextInp }, state: modelState }),
   ];
-  const BOUND_SHARED_KEYS = ['run_concurrency', 'agent_context_tokens'];
+  const BOUND_SHARED_KEYS = ['agent_context_tokens'];
 
   function activateSettingsTab(name) {
     const n = name === 'run' || name === 'review' || name === 'agent' || name === 'credentials'
@@ -1127,10 +1110,6 @@ export function openSettingsModal() {
   reviewMethodDefaultSelect?.addEventListener('change', updateMethodSpecificSettingsVisibility);
 
   function populateCredentialSelects(credentials) {
-    const optHtml = credentials.map((c) =>
-      `<option value="${escapeHtml(c.id)}">${escapeHtml(c.model || c.llm || c.id)}</option>`
-    ).join('');
-    runCredSelect.innerHTML = `<option value="">All models</option>${optHtml}`;
     agentCredentials = credentials;
     renderAgentCredentialOptions();
     credentialIds = credentials.map((c) => c.id);
@@ -1322,7 +1301,6 @@ export function openSettingsModal() {
     await mountCredentialsTableHost(credRoot, {
       onCredentialsChange: async () => {
         const ids = {
-          run: (runCredSelect.value || '').trim(),
           agent: (agentCredSelect?.value || '').trim(),
         };
         modelFieldBindings.forEach((binding) => binding.stash());
@@ -1334,7 +1312,6 @@ export function openSettingsModal() {
           select.value = id;
           if (select.selectedIndex < 0) select.value = '';
         };
-        choose(runCredSelect, ids.run);
         choose(agentCredSelect, ids.agent);
         renderAgentModelStatus();
         modelFieldBindings.forEach((binding) => binding.load());
