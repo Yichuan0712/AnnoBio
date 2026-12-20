@@ -204,6 +204,7 @@ export async function runSuggestionOptimizationCompositional(options) {
     maxSegments = 5,
     candidatesPerSegment = 4,
     maxTrials = 40,
+    reviewMaxTokens = null,
     allSuggestions,
     sugIdx,
     originalText,
@@ -241,6 +242,7 @@ export async function runSuggestionOptimizationCompositional(options) {
         max_segments: Math.min(8, Math.max(1, Number(maxSegments) || 5)),
         // A whole-prompt card (its old text is the entire prompt) is split locally with its whitespace kept.
         whole_prompt: String(oldSentence || '').trim() !== '' && String(oldSentence || '').trim() === String(originalText || '').trim(),
+        ...(reviewMaxTokens ? { review_max_tokens: reviewMaxTokens } : {}),  // the Optimize node's Max tokens
       }),
     });
     const segData = await segRes.json().catch(() => ({}));
@@ -279,6 +281,7 @@ export async function runSuggestionOptimizationCompositional(options) {
           num_candidates: kCand,
           segment_index: i,
           total_segments: segments.length,
+          ...(reviewMaxTokens ? { review_max_tokens: reviewMaxTokens } : {}),
         }),
       });
       const cData = await cRes.json().catch(() => ({}));

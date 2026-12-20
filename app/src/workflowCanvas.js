@@ -82,6 +82,7 @@ import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, s
 import { outputFieldLimits } from './runInputBuilder.js';
 import { addUsage, cleanUsage, readUsage } from './runUsage.js';
 import { applyNodeSettings, migrationNoticeText } from './nodeSettingsMigration.js';
+import { openNodeSettings, setNodeSettingsContext } from './nodeSettingsBinding.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
 import { mountBackendLogPanel } from './backendLogPanel.js';
@@ -122,29 +123,14 @@ import { installAgentBridge } from './agentBridge/bridgeTools.js';
 /** Same backend as Run/Review (embeddings API). */
 const SCORE_BACKEND_BASE = BACKEND_API_BASE;
 
-/** Generate node may not have dataset.runCredentialId until user opens Run modal; fall back to Settings default. */
+/** The Generate's own model; '' when it has none (there is no default model: NODE_SETTINGS_DESIGN_CN.md). */
 async function resolveRunCredentialId(runNode) {
-  let id = (runNode?.dataset?.runCredentialId || '').trim();
-  if (id) return id;
-  try {
-    const res = await fetch(`${SCORE_BACKEND_BASE}/api/settings`);
-    const s = res.ok ? await res.json() : null;
-    id = s && s.default_run_credential_id ? String(s.default_run_credential_id).trim() : '';
-  } catch (_) {}
-  return id;
+  return (runNode?.dataset?.runCredentialId || '').trim();
 }
 
+/** The Evaluate's own Optimize model (or the one picked for this Optimize); '' when it has none. */
 async function resolveReviewCredentialId(scoreNode, preferredCredentialId = '') {
-  let id = String(preferredCredentialId || '').trim();
-  if (id) return id;
-  id = (scoreNode?.dataset?.reviewCredentialId || '').trim();
-  if (id) return id;
-  try {
-    const res = await fetch(`${SCORE_BACKEND_BASE}/api/settings`);
-    const settings = res.ok ? await res.json() : null;
-    id = settings && settings.default_review_credential_id ? String(settings.default_review_credential_id).trim() : '';
-  } catch (_) {}
-  return id;
+  return String(preferredCredentialId || '').trim() || (scoreNode?.dataset?.reviewCredentialId || '').trim();
 }
 
 const MIN_CONTENT_PADDING = 200;
@@ -3258,6 +3244,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     loadEvaluationRecord,
     resolveRunCredentialId,
     resolveReviewCredentialId,
+    askNodeSettings: (node) => askNodeSettings(node),
     runReviewStart,
     DATASET_BORDER_COLORS,
     normalizeDatasetColorIndex,
@@ -3349,6 +3336,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     reconcileRunHistory,
     resolveRunCredentialId,
     resolveReviewCredentialId,
+    askNodeSettings: (node) => askNodeSettings(node),
     pendingReviewNodeIds,
     pendingReviews,
     registerPendingReview,
@@ -3888,7 +3876,7 @@ export function buildWorkflowCanvas(root, options = {}) {
         }
         const credentialId = await resolveReviewCredentialId(scoreNode);
         if (!credentialId) {
-          showAlert('No Optimize model: set a default Optimize model in Settings.', { title: 'Optimize' });
+          void openNodeSettings(scoreNode, { prefill: true, intro: 'Choose the model this Evaluate\'s Optimize uses, then optimize again.' });
           return;
         }
         const started = await runReviewFromScore({
@@ -4758,8 +4746,11 @@ export function buildWorkflowCanvas(root, options = {}) {
       updateEdges();
     }
     updateContentSize();
+    if (runNode) runNode.dataset.settingsAsked = '1';
     document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
     if (open) runNode?.click();
+    if (runNode) runNode.dataset.settingsAsked = '';
+    void askNodeSettings(runNode);
     return runNode;
   }
 
@@ -4823,6 +4814,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     }
     updateContentSize();
     document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+    void askNodeSettings(scoreNode);  // its Optimize settings
   });
 
   document.addEventListener('workflow:add-prompt-review-node', (e) => {
@@ -5004,6 +4996,40 @@ export function buildWorkflowCanvas(root, options = {}) {
   let historyAnalysisKeys = new Map();
   let historyRevision = 0;
   document.addEventListener('workflow:canvas-changed', () => { historyRevision += 1; });
+
+  setNodeSettingsContext({
+    getCanvasState: () => getCanvasState(),
+    emitChanged: () => document.dispatchEvent(new CustomEvent('workflow:canvas-changed')),
+  });
+  /*
+   * The settings window opens by itself for a Generate the user adds, and for one the user first
+   * connects a Prompt to while it has no settings yet (NODE_SETTINGS_DESIGN_CN.md §5.1); never for a
+   * node the Agent made (it writes the settings itself).
+   */
+  let settingsWindowOpen = false;
+  async function askNodeSettings(node) {
+    if (!node || settingsWindowOpen || node.dataset.nodeOrigin === 'agent') return;
+    settingsWindowOpen = true;
+    node.dataset.settingsAsked = '1';
+    try {
+      await openNodeSettings(node, { prefill: true, onClose: () => { settingsWindowOpen = false; } });
+    } catch (error) {
+      settingsWindowOpen = false;
+      console.warn('Could not open the node settings:', error);
+    }
+  }
+  // Generates with a Prompt connected when the project loaded or last changed: only a new connection asks.
+  let knownPromptRuns = new Set();
+  const promptRunIds = () => new Set(connections.filter((c) => c.type === EDGE_TYPE_PROMPT_TO_RUN).map((c) => c.toId));
+  document.addEventListener('workflow:canvas-changed', () => {
+    const promptRuns = promptRunIds();
+    const added = [...promptRuns].filter((id) => !knownPromptRuns.has(id));
+    knownPromptRuns = promptRuns;
+    if (nodeSettingsVersion !== 1 || settingsWindowOpen) return;
+    const pending = added.map((id) => getNodeById(id)).find((node) => node?.classList.contains('workflow-node--run')
+      && !node.dataset.runSettings && node.dataset.settingsAsked !== '1' && node.dataset.nodeOrigin !== 'agent');
+    if (pending) void askNodeSettings(pending);
+  });
 
   function getCanvasState() {
     const nodeEls = Array.from(nodesLayer.querySelectorAll('.workflow-node'));
@@ -5515,6 +5541,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     getCanvasState();
     root.querySelector('.pipeline-overview-overlay')?.refreshPipelineOverview?.();
     scheduleProcessOutputSync();
+    knownPromptRuns = promptRunIds();
     if (nodeSettingsVersion !== 1) void migrateNodeSettings();
   }
 

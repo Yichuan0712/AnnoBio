@@ -123,7 +123,7 @@ test('a plan that changed since the user confirmed it is refused, and so is one 
 
   const broken = await runTo('score', env, { context: { ...context, credentialIds: new Set() } });
   assert.equal(broken.status, 'failed');
-  assert.match(broken.error, /no usable model/);
+  assert.match(broken.error, /credential that is not on this computer/);
   assert.deepEqual(env.calls, []);
 });
 

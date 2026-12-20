@@ -32,8 +32,8 @@ test('only the rows this Optimize refers to are sent, at their original indices'
   });
 });
 
-test('run settings keep only what the backend accepts for a Run', () => {
+test("run settings are the Generate node's own, its generation parameters included", () => {
   const ctx = reviewVerifyContext(payload, []);
-  assert.deepEqual(ctx.run_settings, { run_max_tokens: 4096, run_concurrency: 2 });
+  assert.deepEqual(ctx.run_settings, { run_max_tokens: 4096, run_concurrency: 2, run_params: { temperature: 0 } });
   assert.equal(ctx.score_match_code, '');
 });

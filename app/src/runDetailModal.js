@@ -14,10 +14,9 @@ import { attachModalPaneCycle } from './paneToggleButton.js';
 import { BACKEND_API_BASE } from './backendConfig.js';
 import { displayCell } from './datasetContent.js';
 import { deriveOutputFields } from './runResultsExport.js';
-import { ensureRunNodeModel } from './nodeSettings.js';
 import { attachRunHistoryPicker } from './runHistoryPicker.js';
 import { executionIdleLabel } from './executionResumeState.js';
-import { nodeRunParams, renderNodeRunParams, withNodeRunParams } from './nodeRunParams.js';
+import { mountNodeSettings, modelIsFixed } from './nodeSettingsBinding.js';
 import { readUsage, usageLabel } from './runUsage.js';
 
 const API_BASE = BACKEND_API_BASE;
@@ -185,7 +184,10 @@ export function openRunDetailModal({
               <span class="dataset-meta-label run-detail-section-label">Map input columns to prompt inputs</span>
               <div class="run-detail-mapping-wrap" id="run-detail-inputs-list"></div>
             </div>
-            <div class="run-detail-params-section settings-run-params" id="run-detail-params-section" hidden></div>
+            <div class="run-detail-params-section settings-run-params" id="run-detail-params-section">
+              <p class="node-settings-subtitle node-settings-heading">Settings</p>
+              <div class="run-detail-settings-form"></div>
+            </div>
           </div>
           <div class="prompt-form-error prompt-modal-error run-detail-form-error" id="run-detail-form-error" role="alert" aria-live="polite" hidden></div>
           <div class="dataset-meta-field run-detail-model-actions-field">
@@ -801,55 +803,29 @@ export function openRunDetailModal({
   });
 
   /*
-   * Generation parameters (nodeRunParams.js): fields for those the node's model takes, saved on the node as
-   * runSettings.run_params; blank keeps the model's value from Settings → Generate, shown as placeholder.
+   * This Generate's settings (nodeSettingsForm.js): model, Max tokens, Max retries and the generation
+   * parameters its model takes, saved on the node; a run uses only these (NODE_SETTINGS_DESIGN_CN.md).
+   * Always shown: without a model it says to choose one, and a credential missing here is named.
    */
-  let paramsShownFor = null;
-  let paramsOpen = Object.keys(nodeRunParams(node?.dataset?.runSettings)).length > 0;
-  let paramsRequest = 0;
-  async function showRunParams() {
-    const credentialId = (node?.dataset?.runCredentialId || '').trim();
-    if (credentialId === paramsShownFor) return;
-    paramsShownFor = credentialId;
-    const request = ++paramsRequest;
-    const [specs, settings] = credentialId
-      ? await Promise.all([
-        fetch(`${API_BASE}/api/credentials/${encodeURIComponent(credentialId)}/run-params`)
-          .then((res) => (res.ok ? res.json() : { params: [] })).then((data) => (Array.isArray(data?.params) ? data.params : [])).catch(() => []),
-        fetch(`${API_BASE}/api/settings`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
-      ])
-      : [[], null];
-    if (request !== paramsRequest || !overlay.isConnected) return;
-    const values = nodeRunParams(node?.dataset?.runSettings);
-    if (!credentialId || (!specs.length && !Object.keys(values).length)) {
-      paramsSectionEl.hidden = true;
-      paramsSectionEl.innerHTML = '';
-      return;
-    }
-    renderNodeRunParams(paramsSectionEl, {
-      specs, values, modelValues: settings?.model_settings?.[credentialId]?.run_params || {}, open: paramsOpen,
-      onToggle(open) { paramsOpen = open; },
-      onChange(next) {
-        const runSettings = withNodeRunParams(node.dataset.runSettings, next);
-        if (runSettings) node.dataset.runSettings = JSON.stringify(runSettings);
-        else delete node.dataset.runSettings;
-        document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
-      },
-    });
-    paramsSectionEl.hidden = false;
+  let settingsForm = null;
+  let formModelFixed = null;
+  async function showSettingsForm() {
+    if (!node) return;
+    const fixed = modelIsFixed(node);
+    if (settingsForm && fixed === formModelFixed) { await settingsForm.refresh(); refreshButton(); return; }
+    formModelFixed = fixed;
+    settingsForm = await mountNodeSettings(paramsSectionEl.querySelector('.run-detail-settings-form'), node, { modelLocked: fixed });
     refreshButton();
   }
-  // The model can change while the window is open (the Agent, or the Prompt window before the first run).
-  const onCanvasChanged = () => { if (overlay.isConnected) void showRunParams(); };
+  // The model or settings can change while the window is open (the Agent, the settings window).
+  let settingsRefreshQueued = false;
+  const onCanvasChanged = () => {
+    if (!overlay.isConnected || settingsRefreshQueued || paramsSectionEl.contains(document.activeElement)) return;
+    settingsRefreshQueued = true;
+    setTimeout(() => { settingsRefreshQueued = false; selectedCredentialId = (node?.dataset?.runCredentialId || '').trim(); void showSettingsForm(); }, 0);
+  };
   document.addEventListener('workflow:canvas-changed', onCanvasChanged);
-
-  (async () => {
-    if (!node) return;
-    await ensureRunNodeModel(node);
-    selectedCredentialId = (node.dataset.runCredentialId || '').trim();
-    refreshButton();
-    await showRunParams();
-  })();
+  void showSettingsForm();
 
 
   runBtn.addEventListener('click', async () => {
@@ -884,13 +860,11 @@ export function openRunDetailModal({
       if (task?.status !== 'single') return;
     }
     const emptyInput = selectedInput()?.table?.rows?.length === 0;
+    selectedCredentialId = (node?.dataset?.runCredentialId || '').trim();
     if (!selectedCredentialId && !emptyInput) {
-      await ensureRunNodeModel(node);
-      selectedCredentialId = (node?.dataset?.runCredentialId || '').trim();
-    }
-    if (!selectedCredentialId && !emptyInput) {
-      formErrorEl.textContent = 'No Generate model: set a default Generate model in Settings.';
+      formErrorEl.textContent = 'Choose a model for this Generate first, in Settings above.';
       formErrorEl.hidden = false;
+      paramsSectionEl.querySelector('.node-settings-model')?.focus();
       return;
     }
     formErrorEl.hidden = true;

@@ -440,7 +440,8 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
   const sectionsBtnRun = overlay.querySelector('.prompt-detail-sections-btn-run');
   const runModelPicker = overlay.querySelector('.prompt-detail-run-model');
   if (sectionsBtnRun && onRunPrompt) {
-    void fillModelPicker(runModelPicker, { defaultSetting: 'default_run_credential_id' });
+    // The model the new Generate starts with; its settings window then opens to confirm it and the rest.
+    void fillModelPicker(runModelPicker);
     sectionsBtnRun.addEventListener('click', () => {
       onRunPrompt(pickedModel(runModelPicker));
       teardownPromptDetailModal();

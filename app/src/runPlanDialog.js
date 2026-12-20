@@ -5,6 +5,7 @@
  */
 
 import { iconProcess, iconRun } from './icons.js';
+import { runSettingsSummary } from './nodeSettingsForm.js';
 
 const KIND_LABELS = { run: 'Generate', process: 'Process data' };
 
@@ -24,16 +25,19 @@ export function runPlanView(plan, { modelLabel = (id) => id } = {}) {
   const problemsOf = (nodeId) => plan.problems.filter((problem) => problem.nodeId === nodeId).map((problem) => problem.message);
   const card = (step) => {
     let detail = '';
+    let settings = '';
     if (step.action !== 'reuse') {
       if (step.kind === 'process') detail = 'Runs its Python code';
       else {
         const calls = step.calls == null ? 'model calls unknown until the steps before it finish' : plural(step.calls, 'model call');
-        detail = `${step.credentialId ? `${modelLabel(step.credentialId)} · ` : ''}${calls}`;
+        detail = calls;
+        // What it sends (NODE_SETTINGS_DESIGN_CN.md §6.3): model · Max tokens · generation parameters.
+        settings = runSettingsSummary(step.credentialId ? modelLabel(step.credentialId) : step.model, step.runSettings);
       }
       if (step.action === 'resume') detail += step.kind === 'run' ? ' · continues where it stopped' : ' · runs again from the start';
       if (step.action === 'rerun') detail += ' · runs again from the start';
     }
-    return { nodeId: step.nodeId, kind: step.kind, name: step.name, detail, problems: problemsOf(step.nodeId) };
+    return { nodeId: step.nodeId, kind: step.kind, name: step.name, detail, settings, problems: problemsOf(step.nodeId) };
   };
   const stepIds = new Set(plan.steps.map((step) => step.nodeId));
   const target = plan.steps.at(-1);
@@ -65,6 +69,7 @@ function cardHtml(item) {
       <span class="run-plan-dialog__step-name">${escapeHtml(item.name)}</span>
       <span class="run-plan-dialog__open" aria-hidden="true">›</span>
     </span>
+    ${item.settings ? `<span class="run-plan-dialog__detail run-plan-dialog__settings">${escapeHtml(item.settings)}</span>` : ''}
     ${item.detail ? `<span class="run-plan-dialog__detail">${escapeHtml(item.detail)}</span>` : ''}
     ${item.problems.map((problem) => `<span class="run-plan-dialog__problem">${escapeHtml(problem)}</span>`).join('')}
   </button>`;

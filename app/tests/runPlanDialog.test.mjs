@@ -32,8 +32,9 @@ test('the plan reads as inputs, reused results and the steps that run, in order'
   assert.deepEqual(view.reused.map((item) => [item.name, item.detail]), [['Extract', '']]);
   assert.deepEqual(view.toRun.map((item) => [item.name, item.detail]), [
     ['Tidy', 'Runs its Python code'],
-    ['Score', 'claude-sonnet · model calls unknown until the steps before it finish'],
+    ['Score', 'model calls unknown until the steps before it finish'],
   ]);
+  assert.equal(view.toRun[1].settings, 'claude-sonnet · Max tokens default · no generation parameters sent');
   assert.equal(view.calls, 'Model calls: unknown until earlier steps finish.');
   assert.equal(view.canStart, true);
   assert.equal(view.hasProblems, false);
@@ -44,10 +45,21 @@ test('known calls are counted, and a stopped Run says it continues', () => {
     { nodeId: 'score', kind: 'run', name: 'Score', action: 'run', inputRows: 1000, calls: 1000, credentialId: 'cred' }];
   const view = runPlanView(plan({ steps, calls: 1998 }), { modelLabel });
   assert.deepEqual(view.toRun.map((item) => item.detail), [
-    'claude-sonnet · 998 model calls · continues where it stopped',
-    'claude-sonnet · 1,000 model calls',
+    '998 model calls · continues where it stopped',
+    '1,000 model calls',
   ]);
   assert.equal(view.calls, 'Model calls: 1,998');
+});
+
+test('each Generate that runs lists its model, Max tokens and the parameters it sends', () => {
+  const steps = [{ nodeId: 'score', kind: 'run', name: 'Score', action: 'run', inputRows: 3, calls: 3, credentialId: 'cred',
+    runSettings: { run_max_tokens: 4096, run_params: { temperature: 0, seed: 42 } } },
+  { nodeId: 'other', kind: 'run', name: 'Other', action: 'run', inputRows: 3, calls: 3, credentialId: '', model: 'gpt-4o', runSettings: {} }];
+  const view = runPlanView(plan({ steps, calls: 6 }), { modelLabel });
+  assert.deepEqual(view.toRun.map((item) => item.settings), [
+    'claude-sonnet · Max tokens 4096 · temperature 0, seed 42',
+    'gpt-4o · Max tokens default · no generation parameters sent',
+  ]);
 });
 
 test('problems sit on their step or input and keep it from starting', () => {

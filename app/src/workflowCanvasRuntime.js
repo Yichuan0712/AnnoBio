@@ -1297,7 +1297,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     } else ({ payload } = await buildReviewPayloadForScoreNode(scoreNode));
     // Resume with the model this Optimize started with, even if the Evaluate's model changed since.
     const credentialId = await resolveReviewCredentialId(scoreNode, reviewNode.dataset.reviewCredentialId);
-    if (!credentialId) throw new Error('Set a default Optimize model in Settings.');
+    if (!credentialId) throw new Error('This Optimize has no model. Choose one in the Evaluate\'s Optimize settings.');
     reviewNode.dataset.reviewCredentialId = credentialId;
     await runReviewStart({ reviewNodeId, payload, credentialId, registerPendingReview });
     if (!pendingReviews.has(reviewNodeId) && !pendingReviewNodeIds.has(reviewNodeId)) throw new Error('Optimize request did not start successfully.');
@@ -1322,7 +1322,8 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     const before = JSON.stringify(reviewResult);
     try {
       const result = await optimizeReviewSuggestion({ suggestion: source, suggestions: reviewResult.suggestions, originalText,
-        comparisonRows: reviewResult.comparison_rows, payload: verificationPayload, signal: controller.signal, onProgress, maxTrials });
+        comparisonRows: reviewResult.comparison_rows, payload: verificationPayload, signal: controller.signal, onProgress, maxTrials,
+        reviewSettings: (() => { try { return JSON.parse(reviewNode?.dataset?.reviewSettings || '{}') || {}; } catch (_) { return {}; } })() });
       // Re-read before committing: the user may have changed/deleted this Optimize while calls ran.
       const live = getReviewContext(reviewNodeId);
       const current = await buildReviewVerificationPayload(reviewNodeId);

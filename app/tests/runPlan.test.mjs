@@ -141,8 +141,13 @@ test('what keeps a step from running is a problem on that step', () => {
     { nodeId: 'extract', message: '"Extract" is already running.' },
     { nodeId: 'tidy', message: 'No Python interpreter is set. Choose one in Settings → Python.' },
     { nodeId: 'score', message: '"Score" has no column mapped to {answer}.' },
-    { nodeId: 'score', message: '"Score" has no usable model. Choose one in Settings → Generate.' },
+    { nodeId: 'score', message: '"Score" uses a credential that is not on this computer. Choose one in its settings.' },
   ]);
+  delete node(state, 'score').runCredentialId;
+  node(state, 'score').runModel = 'gpt-4o';
+  const messages = planRunTo(state, 'score', { settings: { default_run_credential_id: 'cred' }, credentialIds: new Set(['cred']) }).problems.map((p) => p.message);
+  // There is no Settings default model any more: a Generate without its own model is a problem.
+  assert.ok(messages.includes('"Score" has no model. Choose one in its settings first.'));
 });
 
 test('a Generate without a Prompt or input, and a Process without process(df), are problems', () => {

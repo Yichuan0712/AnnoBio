@@ -1726,14 +1726,14 @@ function buildReviewResultUI(overlay, options) {
     /** Same optimization runner and input selection as the Agent execution card. */
     async function runOptimization() {
       const payload = typeof getPayload === 'function' ? await getPayload() : null;
-      let maxTrials = 40;
+      // The Optimize node's own settings (search size, Max tokens); no Settings fallback.
+      let reviewSettings = {};
       try {
-        const res = await fetch(`${API_BASE}/api/settings`);
-        const settings = res.ok ? await res.json() : {};
-        maxTrials = Math.min(200, Math.max(4, Number(settings.optimization_max_trials) || 40));
+        const reviewEl = reviewNodeId ? document.querySelector(`.workflow-node[data-node-id="${CSS.escape(reviewNodeId)}"]`) : null;
+        reviewSettings = JSON.parse(reviewEl?.dataset?.reviewSettings || '{}') || {};
       } catch (_) {}
       return optimizeReviewSuggestion({ suggestion: sug, suggestions: allSuggestions, originalText,
-        comparisonRows: saved.comparison_rows || [], payload, maxTrials, nodeId: reviewNodeId,
+        comparisonRows: saved.comparison_rows || [], payload, reviewSettings, nodeId: reviewNodeId,
         onProgress: ({ trial, trials }) => storeVerifyResult({ status: 'running', progress: { completed: trial, total: trials } }),
       });
     }

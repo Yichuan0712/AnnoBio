@@ -5,7 +5,9 @@
  * refers to are sent, each at its original index. Nothing is added without a Generate model, and a backend that
  * does not know the fields ignores them.
  */
-const RUN_SETTING_KEYS = ['run_max_tokens', 'run_max_retries', 'run_concurrency']; // backend RUN_SETTINGS_OVERRIDE_KEYS
+// backend RUN_SETTINGS_OVERRIDE_KEYS: the Generate node's own settings, its generation parameters included, so
+// candidates are scored with the same request the Generate sends.
+const RUN_SETTING_KEYS = ['run_max_tokens', 'run_max_retries', 'run_concurrency', 'run_params'];
 
 export function reviewVerifyContext(payload, comparisonRows) {
   const runCredentialId = String(payload?.run_credential_id || '').trim();

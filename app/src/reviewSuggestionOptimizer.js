@@ -31,8 +31,11 @@ export function suggestionOptimizationInputs(suggestion, comparisonRows) {
 }
 
 export async function optimizeReviewSuggestion({ suggestion, suggestions, originalText, comparisonRows, payload,
-  signal, onProgress, maxTrials, nodeId, runOptimization = runSuggestionOptimizationCompositional }) {
-  if (!payload?.run_credential_id) throw new Error('No Generate model configured. Choose a Generate model in Settings → Generate.');
+  signal, onProgress, maxTrials, nodeId, reviewSettings = {}, runOptimization = runSuggestionOptimizationCompositional }) {
+  // The Optimize node's own settings (NODE_SETTINGS_DESIGN_CN.md): search size and Max tokens.
+  const trials = Math.min(200, Math.max(4, Number(maxTrials ?? reviewSettings?.optimization_max_trials) || 40));
+  const reviewMaxTokens = Number(reviewSettings?.review_max_tokens) || null;
+  if (!payload?.run_credential_id) throw new Error('The Generate has no model. Choose one in its settings first.');
   if (!payload.output_schema) throw new Error('No output schema configured.');
   if (!payload.score_mapping) throw new Error('No Evaluate mapping configured.');
   const { entries, extraIndices } = suggestionOptimizationInputs(suggestion, comparisonRows);
@@ -51,7 +54,7 @@ export async function optimizeReviewSuggestion({ suggestion, suggestions, origin
       credentialId: payload.run_credential_id, oldSentence: suggestion.old_sentence || '',
       newSentence: suggestion.new_sentence || '', improvementRationale: suggestion.reason || '',
       promptContext: paragraphAround(originalText, suggestion.old_sentence || ''),
-      maxSegments: 5, candidatesPerSegment: 4, maxTrials,
+      maxSegments: 5, candidatesPerSegment: 4, maxTrials: trials, reviewMaxTokens,
       allSuggestions: suggestions, sugIdx: suggestions.indexOf(suggestion), originalText,
       inputEntries: entries, outputSchema: payload.output_schema, outputFields: payload.output_fields || [],
       scoreMapping: payload.score_mapping, scoreMatchCode: payload.score_match_code || '', runSettings: payload.run_settings || {},

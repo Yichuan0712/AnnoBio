@@ -95,6 +95,7 @@ export function createWorkflowNodeFactories(deps = {}) {
     runScoreNode,
     resolveRunCredentialId,
     resolveReviewCredentialId,
+    askNodeSettings = () => {},
     runReviewStart,
     DATASET_BORDER_COLORS,
     normalizeDatasetColorIndex,
@@ -301,14 +302,16 @@ export function createWorkflowNodeFactories(deps = {}) {
           left: (parseFloat(node.style.left) || 0) + (node.offsetWidth || 280) + NEW_NODE_OFFSET,
           top: parseFloat(node.style.top) || 0, title: 'Generate',
         });
-        // The model picked beside Create Generate; without one the Generate takes the Settings default when opened.
+        // The model picked beside Create Generate; the settings window opens to confirm it and the rest.
         if (runNode && credentialId) runNode.dataset.runCredentialId = credentialId;
+        if (runNode) runNode.dataset.settingsAsked = '1';
         if (runNode?.dataset?.nodeId) {
           getConnectionsList().push({ fromId: node.dataset.nodeId, toId: runNode.dataset.nodeId, type: 'prompt-to-run' });
           updateEdges();
         }
         updateContentSize();
         emitCanvasChanged();
+        if (runNode) { runNode.dataset.settingsAsked = ''; void askNodeSettings(runNode); }
       },
     });
   }

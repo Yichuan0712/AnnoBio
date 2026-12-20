@@ -30,13 +30,12 @@ export function pickInitialModel(models, preferredIds) {
 }
 
 /**
- * Fills `select` with the tested models and selects the first of `preferredIds` it offers; the
- * `defaultSetting` (a Settings key such as default_run_credential_id) is tried after them.
- * With no tested model the picker is disabled and the button falls back to the Settings default.
+ * Fills `select` with the tested models and selects the first of `preferredIds` it offers, else the first.
+ * With no tested model the picker is disabled (the node's settings window then asks for one).
  */
-export async function fillModelPicker(select, { preferredIds = [], defaultSetting = '' } = {}) {
+export async function fillModelPicker(select, { preferredIds = [] } = {}) {
   if (!select) return;
-  const [credentials, settings] = await Promise.all([fetchJson('/api/credentials', []), fetchJson('/api/settings', null)]);
+  const credentials = await fetchJson('/api/credentials', []);
   const models = testedModels(credentials);
   if (!models.length) {
     select.innerHTML = '<option value="">No tested models</option>';
@@ -48,7 +47,7 @@ export async function fillModelPicker(select, { preferredIds = [], defaultSettin
     .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.model || c.llm || c.id)}</option>`)
     .join('');
   select.disabled = false;
-  select.value = pickInitialModel(models, [...preferredIds, defaultSetting ? settings?.[defaultSetting] : '']);
+  select.value = pickInitialModel(models, preferredIds);
   const syncTitle = () => { select.title = select.selectedOptions[0]?.textContent || ''; };
   syncTitle();
   select.addEventListener('change', syncTitle);

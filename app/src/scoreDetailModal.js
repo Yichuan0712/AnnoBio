@@ -11,7 +11,6 @@ import { python } from '@codemirror/lang-python';
 import { showAlert } from './alertModal.js';
 import { selectPlaceholderLabel, formatResultOutputColumnLabel } from './displayTextNormalize.js';
 import { renderSourceLink } from './nodeSourceLink.js';
-import { fillModelPicker, pickedModel } from './modelPicker.js';
 import { attachModalPaneCycle } from './paneToggleButton.js';
 import { executionIdleLabel } from './executionResumeState.js';
 import { showExecutionError } from './executionErrorPanel.js';
@@ -70,7 +69,8 @@ import { hasNodeExecution, registerNodeJob, stopNodeExecution } from './nodeExec
 import { prepareReviewBody, prepareAssets } from './runClient.js';
 import { getCurrentProjectId } from './currentProject.js';
 import { displayCell, isAssetCell } from './datasetContent.js';
-import { ensureScoreReviewDefaults } from './nodeSettings.js';
+import { openNodeSettings } from './nodeSettingsBinding.js';
+import { BACKEND_API_BASE as NODE_SETTINGS_API } from './backendConfig.js';
 
 const API_BASE = BACKEND_API_BASE;
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
@@ -1481,8 +1481,8 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
               <div class="score-detail-results-footer-row" id="score-detail-results-footer-row" hidden>
                 <button type="button" class="btn btn-secondary score-detail-save-to-workspace" id="score-detail-save-to-workspace" title="Save comparison table as a new dataset in workspace">Save to workspace</button>
                 <div class="score-detail-results-footer-right">
-                  <select class="dataset-meta-input model-picker score-detail-review-model" aria-label="Model for the new Optimize"></select>
-                  <button type="button" class="btn btn-primary score-detail-add-prompt-review" id="score-detail-add-prompt-review" title="Create an Optimize node and run analysis with the selected model">Optimize prompt</button>
+                  <button type="button" class="btn btn-secondary score-detail-optimize-settings" title="The model, method and limits this Evaluate's Optimize runs with (saved in the node)">Optimize settings</button>
+                  <button type="button" class="btn btn-primary score-detail-add-prompt-review" id="score-detail-add-prompt-review" title="Create an Optimize node and run analysis with this Evaluate's Optimize settings">Optimize prompt</button>
                   <button type="button" class="btn btn-secondary score-detail-review-payload-preview" id="score-detail-review-payload-preview" title="Temporary: preview Optimize payload by input (model output vs ground-truth tables per group). Does not start an Optimize node job.">Debug</button>
                 </div>
               </div>
@@ -3425,7 +3425,7 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
 
   async function loadReviewDefaults() {
     if (!node) return;
-    const settings = await ensureScoreReviewDefaults(node);
+    const settings = await fetch(`${NODE_SETTINGS_API}/api/settings`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
     if (reviewPayloadPreviewBtn) reviewPayloadPreviewBtn.hidden = !(settings?.debug_mode === true);
     void updateReviewButtonState();
   }
@@ -3475,21 +3475,15 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
     });
   }
 
-  const reviewModelPicker = overlay.querySelector('.score-detail-review-model');
-  void fillModelPicker(reviewModelPicker, {
-    preferredIds: [node?.dataset?.reviewCredentialId],
-    defaultSetting: 'default_review_credential_id',
-  });
+  // This Evaluate's Optimize settings (model, method, limits) live on the node (nodeSettingsForm.js).
+  overlay.querySelector('.score-detail-optimize-settings')?.addEventListener('click', () => { void openNodeSettings(node); });
 
   addPromptReviewBtn.addEventListener('click', async () => {
     if (!node?.dataset?.nodeId) return;
-    // The picked model becomes this Evaluate's Optimize model, also used by its right-click Optimize.
-    const picked = pickedModel(reviewModelPicker);
-    if (picked) node.dataset.reviewCredentialId = picked;
-    if (!(node.dataset.reviewCredentialId || '').trim()) await ensureScoreReviewDefaults(node);
     const credentialId = (node.dataset.reviewCredentialId || '').trim();
     if (!credentialId) {
-      showAlert('No Optimize model: set a default Optimize model in Settings.', { title: 'Optimize' });
+      // No model yet: the settings window opens (prefilled); Optimize runs once a model is chosen.
+      void openNodeSettings(node, { prefill: true, intro: 'Choose the model this Evaluate\'s Optimize uses, then click Optimize prompt again.' });
       return;
     }
     await runReviewFromScore({

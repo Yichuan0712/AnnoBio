@@ -1249,7 +1249,10 @@ def _prefill_node(node_type: str, credential_id: str, current) -> dict:
     """{settings, notes, supported_params, output_limit, model} for a new node (node_settings prefill_*)."""
     settings = _load_settings()
     if node_type == "score":
-        return {"settings": node_settings.prefill_review_settings(current, settings), "notes": []}
+        from review_methods import DEFAULT_REVIEW_METHOD_ID
+
+        return {"settings": node_settings.prefill_review_settings(current, settings), "notes": [],
+                "method": DEFAULT_REVIEW_METHOD_ID}
     cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None) if credential_id else None
     supported = _supported_param_names(cred) if cred else None
     limit = _credential_output_limit(cred) if cred else None

@@ -95,7 +95,7 @@ export function upstreamWithoutResult(state, nodeId) {
 /**
  * @param {object} state canvas state from getCanvasState()
  * @param {string} targetId a Generate or Process node
- * @param {{ settings?: object, credentialIds?: Set<string> }} context Settings (default Generate model,
+ * @param {{ settings?: object, credentialIds?: Set<string> }} context Settings (unused for the model: each Generate has its own;
  *   Python path) and the credentials that exist
  * @param {{ mode?: 'resume'|'restart'|'only'|'resume-node', freshNodeIds?: string[], onlyThis?: boolean,
  *   rerun?: boolean }} [options] resume reuses valid results; restart computes every dependency;
@@ -220,7 +220,9 @@ export function planRunTo(state, targetId, { settings = {}, credentialIds = new 
     if (node.type === 'run') {
       const source = sources[0];
       step.inputRows = source ? rowsOf(source) : null;
-      step.credentialId = String(node.runCredentialId || settings.default_run_credential_id || '').trim();
+      step.credentialId = String(node.runCredentialId || '').trim();
+      step.model = String(node.runModel || '').trim();
+      step.runSettings = parsed(node.runSettings, {});
       const prompt = runPrompt(state, nodeId);
       const format = promptFormat(prompt);
       if (action !== 'reuse') {
@@ -230,7 +232,8 @@ export function planRunTo(state, targetId, { settings = {}, credentialIds = new 
         const mapping = parsed(node.runInputToColumn, {});
         const unmapped = prompt ? extractInputFields(prompt.text).filter((field) => !String(mapping?.[field] || '').trim()) : [];
         if (unmapped.length) problem(nodeId, `"${name}" has no column mapped to ${unmapped.map((field) => `{${field}}`).join(', ')}.`);
-        if (!step.credentialId || !credentialIds.has(step.credentialId)) problem(nodeId, `"${name}" has no usable model. Choose one in Settings → Generate.`);
+        if (!step.credentialId) problem(nodeId, `"${name}" has no model. Choose one in its settings first.`);
+        else if (!credentialIds.has(step.credentialId)) problem(nodeId, `"${name}" uses a credential that is not on this computer${step.model ? ` (${step.model})` : ''}. Choose one in its settings.`);
       }
       const done = action === 'resume' ? doneRows(node) : 0;
       step.calls = action === 'reuse' ? 0 : step.inputRows == null ? null : Math.max(0, step.inputRows - done);
