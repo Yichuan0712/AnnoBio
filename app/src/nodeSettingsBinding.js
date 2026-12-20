@@ -85,7 +85,7 @@ export async function mountNodeSettings(container, node, { modelLocked = modelIs
 }
 
 /** The settings window for a node; `prefill` first fills what it is missing. */
-export async function openNodeSettings(node, { prefill = false, intro = '', onClose } = {}) {
+export async function openNodeSettings(node, { prefill = false, intro = '', onClose, onConfirm, confirmLabel, cancelLabel, requireModel } = {}) {
   if (!node) return null;
   if (prefill) await prefillNode(node);
   const b = binding(node);
@@ -97,6 +97,6 @@ export async function openNodeSettings(node, { prefill = false, intro = '', onCl
       : 'What this Generate runs with. Saved in the node and the project, so it runs the same on any computer.'),
     kind: b.kind, get: b.get, save: b.save, others: b.others(), methods: b.kind === 'score' ? await reviewMethods() : [],
     modelLocked: modelIsFixed(node),
-    onClose,
+    onClose, onConfirm, confirmLabel, cancelLabel, requireModel,
   });
 }

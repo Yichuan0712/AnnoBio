@@ -277,9 +277,11 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
 
 /**
  * The settings window: the same form in a dialog. Closing keeps what is filled in; a node left without a
- * model is refused when it runs.
+ * model is refused when it runs. With onConfirm (Optimize prompt), the main button is confirmLabel
+ * ("Start Optimize"), a cancelLabel button closes without it, and requireModel keeps the main button off
+ * until a model is chosen.
  */
-export function openNodeSettingsDialog({ title, intro = '', onClose, ...formOptions }) {
+export function openNodeSettingsDialog({ title, intro = '', onClose, onConfirm = null, confirmLabel = 'Done', cancelLabel = '', requireModel = false, ...formOptions }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay modal-overlay--node-settings';
   overlay.setAttribute('aria-labelledby', 'node-settings-title');
@@ -289,14 +291,29 @@ export function openNodeSettingsDialog({ title, intro = '', onClose, ...formOpti
       <div class="modal-body">
         ${intro ? `<p class="settings-tab-intro">${escapeHtml(intro)}</p>` : ''}
         <div class="node-settings-host"></div>
-        <div class="modal-footer-actions"><button type="button" class="btn btn-primary node-settings-done">Done</button></div>
+        <div class="modal-footer-actions">${cancelLabel ? `<button type="button" class="btn btn-secondary node-settings-cancel">${escapeHtml(cancelLabel)}</button>` : ''}<button type="button" class="btn btn-primary node-settings-done">${escapeHtml(confirmLabel)}</button></div>
       </div></div>`;
-  const form = mountNodeSettingsForm(overlay.querySelector('.node-settings-host'), formOptions);
+  const doneBtn = overlay.querySelector('.node-settings-done');
+  const syncDone = () => {
+    if (!requireModel) return;
+    const hasModel = Boolean(String(formOptions.get()?.credentialId || '').trim());
+    doneBtn.disabled = !hasModel;
+    doneBtn.title = hasModel ? '' : 'Choose a model first';
+  };
+  const form = mountNodeSettingsForm(overlay.querySelector('.node-settings-host'), {
+    ...formOptions,
+    save(value) { formOptions.save(value); syncDone(); },
+  });
+  syncDone();
   const close = mountModalDialog(overlay, () => onClose?.());
   overlay.querySelector('.modal-close').addEventListener('click', close);
-  overlay.querySelector('.node-settings-done').addEventListener('click', () => {
+  overlay.querySelector('.node-settings-cancel')?.addEventListener('click', close);
+  doneBtn.addEventListener('click', () => {
     if (form.read() === null) return;
+    syncDone();
+    if (doneBtn.disabled) return;
     close();
+    onConfirm?.();
   });
   return { close, form };
 }

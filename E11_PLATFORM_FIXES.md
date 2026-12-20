@@ -231,7 +231,8 @@ Python, concurrency, Agent, External agent, NCBI, debug and the defaults for new
 
 **Where each control is:**
 - Generate window → left column, "Settings" (below the column mapping).
-- Evaluate window → results footer, "Optimize settings" (and the window that opens on Optimize prompt without a model).
+- Evaluate window → results footer, "Optimize prompt": its Optimize settings window opens first (model, method, limits; Start Optimize / Cancel; Start Optimize is off until a model is chosen). There is no separate "Optimize settings" button.
+- Generate window: settings fold under "Model: <name> ▸" ("Model settings" with no model). Create Generate (Prompt window) has no model picker; there is no "Copy settings from".
 - The settings window → opens by itself for a new Generate / Evaluate.
 - Settings → Generate: Max tokens, Max retries (fill in new Generates) and Concurrency (one value for every model). Settings → Optimize: the values that fill in new Evaluates. No headings, no model picker (e0adb77 follow-up).
 - Project open/import → "Choose models for this project".

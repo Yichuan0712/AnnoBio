@@ -1481,8 +1481,7 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
               <div class="score-detail-results-footer-row" id="score-detail-results-footer-row" hidden>
                 <button type="button" class="btn btn-secondary score-detail-save-to-workspace" id="score-detail-save-to-workspace" title="Save comparison table as a new dataset in workspace">Save to workspace</button>
                 <div class="score-detail-results-footer-right">
-                  <button type="button" class="btn btn-secondary score-detail-optimize-settings" title="The model, method and limits this Evaluate's Optimize runs with (saved in the node)">Optimize settings</button>
-                  <button type="button" class="btn btn-primary score-detail-add-prompt-review" id="score-detail-add-prompt-review" title="Create an Optimize node and run analysis with this Evaluate's Optimize settings">Optimize prompt</button>
+                  <button type="button" class="btn btn-primary score-detail-add-prompt-review" id="score-detail-add-prompt-review" title="Check this Evaluate's Optimize settings, then create an Optimize node and run analysis">Optimize prompt</button>
                   <button type="button" class="btn btn-secondary score-detail-review-payload-preview" id="score-detail-review-payload-preview" title="Temporary: preview Optimize payload by input (model output vs ground-truth tables per group). Does not start an Optimize node job.">Debug</button>
                 </div>
               </div>
@@ -3476,20 +3475,22 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
   }
 
   // This Evaluate's Optimize settings (model, method, limits) live on the node (nodeSettingsForm.js).
-  overlay.querySelector('.score-detail-optimize-settings')?.addEventListener('click', () => { void openNodeSettings(node); });
+  async function startOptimize() {
+    const credentialId = (node?.dataset?.reviewCredentialId || '').trim();
+    if (!node?.dataset?.nodeId || !credentialId) return;
+    await runReviewFromScore({ scoreNodeId: node.dataset.nodeId, getReviewPayload, credentialId });
+  }
 
-  addPromptReviewBtn.addEventListener('click', async () => {
+  // Optimize prompt: its settings window opens first (what it runs with, saved in the node); Start Optimize runs it.
+  addPromptReviewBtn.addEventListener('click', () => {
     if (!node?.dataset?.nodeId) return;
-    const credentialId = (node.dataset.reviewCredentialId || '').trim();
-    if (!credentialId) {
-      // No model yet: the settings window opens (prefilled); Optimize runs once a model is chosen.
-      void openNodeSettings(node, { prefill: true, intro: 'Choose the model this Evaluate\'s Optimize uses, then click Optimize prompt again.' });
-      return;
-    }
-    await runReviewFromScore({
-      scoreNodeId: node.dataset.nodeId,
-      getReviewPayload,
-      credentialId,
+    void openNodeSettings(node, {
+      prefill: true,
+      intro: 'What this Optimize runs with: check it, then start. Saved in this Evaluate and the project.',
+      confirmLabel: 'Start Optimize',
+      cancelLabel: 'Cancel',
+      requireModel: true,
+      onConfirm: () => { void startOptimize(); },
     });
   });
 
@@ -3640,9 +3641,11 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
     renderRules();
   }
   if (autoTriggerReview && addPromptReviewBtn) {
+    // Started for the user (no window) when the model is set; otherwise the settings window asks for it.
     setTimeout(() => {
       if (addPromptReviewBtn.disabled) return;
-      addPromptReviewBtn.click();
+      if ((node?.dataset?.reviewCredentialId || '').trim()) void startOptimize();
+      else addPromptReviewBtn.click();
     }, 200);
   }
 }
