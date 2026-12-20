@@ -2056,8 +2056,6 @@ async function showRunModelSettings(overlay, node) {
   if (!host) return;
   const form = overlay.querySelector('.review-detail-model-form');
   if (form) { form.hidden = true; form.innerHTML = ''; }
-  const startRow = overlay.querySelector('.review-detail-start-row');
-  if (startRow) startRow.hidden = true;
   host.hidden = false;
   const note = overlay.querySelector('.review-detail-model-note');
   if (note) note.textContent = MODEL_NOTE_READ_ONLY;
@@ -2121,7 +2119,6 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
                 <p class="settings-tab-intro review-detail-model-note"></p>
                 <div class="review-detail-model-form" hidden></div>
                 <div class="review-detail-model-settings" id="review-detail-model-settings"></div>
-                <div class="review-detail-start-row" hidden><button type="button" class="btn btn-primary review-detail-start-btn">Optimize</button></div>
               </div>
               <div class="review-detail-tab-panel review-detail-tab-panel--active" id="review-detail-panel-analysis" role="tabpanel" aria-labelledby="review-detail-tab-analysis" data-panel="analysis">
                 <div class="review-detail-row-diagnostics" id="review-detail-row-diagnostics"></div>
@@ -2130,6 +2127,14 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
               <div class="review-detail-tab-panel" id="review-detail-panel-suggestions" role="tabpanel" aria-labelledby="review-detail-tab-suggestions" data-panel="suggestions">
                 <div class="review-detail-suggestions" id="review-detail-suggestions"></div>
                 <div class="review-detail-suggestions-footer" id="review-detail-suggestions-footer"></div>
+              </div>
+            </div>
+          </div>
+          <div class="dataset-meta-field run-detail-model-actions-field review-detail-start-row" hidden>
+            <div class="run-detail-llm-actions-row">
+              <span class="run-detail-llm-actions-lead" aria-hidden="true"></span>
+              <div class="run-detail-llm-actions-right">
+                <button type="button" class="btn btn-primary review-detail-start-btn">Optimize</button>
               </div>
             </div>
           </div>
@@ -2284,6 +2289,14 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
   }
 
   let settingsForm = null;
+  let awaitingStart = notStarted;
+  // The Optimize button (bottom right, like the Generate window's Run): only on the Model settings tab of an
+  // Optimize that has not started.
+  const startRow = overlay.querySelector('.review-detail-start-row');
+  function syncStartRow() {
+    startRow.hidden = !awaitingStart || overlay.dataset.reviewRightTab !== 'model';
+  }
+  overlay.querySelectorAll('.review-detail-right-tabs .review-detail-tab').forEach((btn) => btn.addEventListener('click', () => queueMicrotask(syncStartRow)));
   function syncStartButton() {
     const hasModel = Boolean(String(node?.dataset?.reviewCredentialId || '').trim());
     startBtn.disabled = !hasModel;
@@ -2292,7 +2305,6 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
   if (notStarted) {
     overlay.querySelector('.review-detail-model-note').textContent = MODEL_NOTE_EDITABLE;
     overlay.dataset.reviewRightTab = 'model';
-    overlay.querySelector('.review-detail-start-row').hidden = false;
     syncStartButton();
     const formHost = overlay.querySelector('.review-detail-model-form');
     formHost.hidden = false;
@@ -2317,6 +2329,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
       }
       // Started: its settings become the record of what it ran with, and the analysis shows.
       settingsForm = null;
+      awaitingStart = false;
       void showRunModelSettings(overlay, node);
       overlay.querySelector('#review-detail-tab-analysis')?.click();
     });
@@ -2326,6 +2339,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
 
   document.body.style.overflow = 'hidden';
   setupReviewRightTabs(overlay);  // the tabs work before any result too (Model settings while it runs)
+  syncStartRow();
   document.body.appendChild(overlay);
 }
 
