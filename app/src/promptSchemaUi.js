@@ -1,5 +1,6 @@
 import { mountModalDialog as mountPromptDialog } from './modalDialog.js';
 import { iconPlus, iconTrash, iconX } from './icons.js';
+import { ENUM_FIELD_TYPES, allowedValuesError, allowedValuesLabel, allowedValuesTitle, fieldAllowedValues, parseAllowedValuesText } from './outputFieldEnum.js';
 
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (char) => ({
@@ -24,7 +25,7 @@ export function validatePromptSchema(fields) {
 }
 
 /** Shared by the creation wizard and the existing Prompt's schema window. */
-export function mountPromptSchemaSettings(container, { fields, returnShape = 'table', onChange }) {
+export function mountPromptSchemaSettings(container, { fields, returnShape = 'table', onChange, getInputNames = () => [] }) {
   container.classList.add('prompt-schema-settings');
   container.innerHTML = `
     <p class="prompt-hint">Define the fields in each output row. Choose whether each input row produces one output row or multiple output rows.</p>
@@ -43,7 +44,7 @@ export function mountPromptSchemaSettings(container, { fields, returnShape = 'ta
   function edit(fieldIndex = null) {
     if (fieldDialog) return;
     fieldDialog = openPromptFieldEditor({
-      fields, fieldIndex, outputTypes: PROMPT_OUTPUT_TYPES,
+      fields, fieldIndex, outputTypes: PROMPT_OUTPUT_TYPES, inputNames: getInputNames(),
       onDone() { render(); notify(); },
       onClose() { fieldDialog = null; },
     });
@@ -65,7 +66,7 @@ export function mountPromptSchemaSettings(container, { fields, returnShape = 'ta
   return { dispose() { fieldDialog?.close(); } };
 }
 
-export function openPromptSchemaEditor({ fields, returnShape, renderPreview, onChange, onClose }) {
+export function openPromptSchemaEditor({ fields, returnShape, renderPreview, onChange, onClose, getInputNames }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay modal-overlay--prompt-schema';
   overlay.setAttribute('aria-labelledby', 'prompt-schema-editor-title');
@@ -88,7 +89,7 @@ export function openPromptSchemaEditor({ fields, returnShape, renderPreview, onC
   let currentFields = structuredClone(fields);
   let currentShape = returnShape;
   const settings = mountPromptSchemaSettings(overlay.querySelector('.prompt-schema-settings'), {
-    fields: currentFields, returnShape: currentShape,
+    fields: currentFields, returnShape: currentShape, getInputNames,
     onChange(value) {
       currentFields = value.fields;
       currentShape = value.returnShape;
@@ -194,11 +195,15 @@ function autoSizeExampleTextareas(overlay) {
   };
 }
 
-export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes = PROMPT_OUTPUT_TYPES, onDone, onClose }) {
+export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes = PROMPT_OUTPUT_TYPES, inputNames = [], onDone, onClose }) {
   const isEdit = fieldIndex !== null && fieldIndex >= 0;
   const field = isEdit ? fields[fieldIndex] : { key: '', type: 'str', description: '', examples: [], allowNone: false };
   const type = field.type || 'str';
   const isListType = type === 'list_str' || type === 'list_float';
+  // Allowed values (outputFieldEnum.js): a fixed list, or each row's list from a Prompt input / input column.
+  const limits = fieldAllowedValues(field);
+  const enumMode = limits.enum ? 'fixed' : limits.enumFromInput ? 'input' : 'none';
+  const enumSource = limits.enumFromInput || inputNames[0] || '';
   const typeOptions = outputTypes.map((t) => `<option value="${t.value}" ${t.value === type ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('');
   const editorOverlay = document.createElement('div');
   editorOverlay.className = 'modal-overlay modal-overlay--section-editor modal-overlay--field-editor';
@@ -225,6 +230,23 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
           </div>
           <div class="dataset-meta-field">
             <label class="dataset-meta-label"><input type="checkbox" id="field-editor-allow-none" ${field.allowNone ? 'checked' : ''} aria-label="Allow None" /> Allow None</label>
+          </div>
+          <div class="dataset-meta-field field-editor-enum-wrap"${ENUM_FIELD_TYPES.includes(type) ? '' : ' hidden'}>
+            <label class="dataset-meta-label" for="field-editor-enum-mode">Allowed values</label>
+            <select id="field-editor-enum-mode" class="dataset-meta-input" aria-label="Allowed values">
+              <option value="none"${enumMode === 'none' ? ' selected' : ''}>Any value</option>
+              <option value="fixed"${enumMode === 'fixed' ? ' selected' : ''}>Fixed list</option>
+              <option value="input"${enumMode === 'input' ? ' selected' : ''}>From an input column (per row)</option>
+            </select>
+            <div class="field-editor-enum-fixed"${enumMode === 'fixed' ? '' : ' hidden'}>
+              <textarea id="field-editor-enum-values" class="dataset-meta-input dataset-meta-textarea" rows="4" placeholder="One value per line" aria-label="Allowed values, one per line">${escapeHtml((limits.enum || []).join('\n'))}</textarea>
+              <p class="field-editor-enum-note" aria-live="polite"></p>
+            </div>
+            <div class="field-editor-enum-input"${enumMode === 'input' ? '' : ' hidden'}>
+              <input type="text" id="field-editor-enum-source" class="dataset-meta-input" list="field-editor-enum-sources" value="${escapeHtml(enumSource)}" placeholder="Prompt input or input column" aria-label="Input with each row's allowed values" />
+              <datalist id="field-editor-enum-sources">${inputNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist>
+              <p class="field-editor-enum-note">Each row's cell lists its allowed values: one per line, separated by ";" or ",", or a JSON array.</p>
+            </div>
           </div>
           <div class="dataset-meta-field field-editor-examples-wrap">
             <label class="dataset-meta-label">Examples</label>
@@ -256,6 +278,40 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
   const listRowsContainer = editorOverlay.querySelector('.field-editor-list-rows');
   const addListRowBtn = editorOverlay.querySelector('.field-editor-add-list-row');
   const errorEl = editorOverlay.querySelector('.field-editor-error');
+  const enumWrap = editorOverlay.querySelector('.field-editor-enum-wrap');
+  const enumModeSelect = editorOverlay.querySelector('#field-editor-enum-mode');
+  const enumValuesInput = editorOverlay.querySelector('#field-editor-enum-values');
+  const enumSourceInput = editorOverlay.querySelector('#field-editor-enum-source');
+  const enumFixedNote = editorOverlay.querySelector('.field-editor-enum-fixed .field-editor-enum-note');
+
+  /** Shows only the controls of the chosen kind, and the list's count or what is wrong with it. */
+  function syncEnumControls() {
+    enumWrap.hidden = !ENUM_FIELD_TYPES.includes(getCurrentType());
+    const mode = enumModeSelect.value;
+    editorOverlay.querySelector('.field-editor-enum-fixed').hidden = mode !== 'fixed';
+    editorOverlay.querySelector('.field-editor-enum-input').hidden = mode !== 'input';
+    const values = parseAllowedValuesText(enumValuesInput.value);
+    const problem = values.length ? allowedValuesError(values) : '';
+    enumFixedNote.textContent = problem || (values.length ? `${values.length} allowed value${values.length === 1 ? '' : 's'}` : '');
+    enumFixedNote.classList.toggle('field-editor-enum-note--error', !!problem);
+  }
+
+  /** {enum} / {enumFromInput} / {} as chosen, or {error}. */
+  function readAllowedValues() {
+    if (enumWrap.hidden || enumModeSelect.value === 'none') return {};
+    if (enumModeSelect.value === 'fixed') {
+      const values = parseAllowedValuesText(enumValuesInput.value);
+      const problem = allowedValuesError(values);
+      return problem ? { error: `Allowed values: ${problem}` } : { enum: values };
+    }
+    const source = enumSourceInput.value.trim();
+    return source ? { enumFromInput: source } : { error: 'Allowed values: name the input column that lists them.' };
+  }
+  enumModeSelect.addEventListener('change', () => { syncEnumControls(); clearError(); });
+  enumValuesInput.addEventListener('input', () => { syncEnumControls(); clearError(); });
+  enumSourceInput.addEventListener('input', clearError);
+  typeSelect?.addEventListener('change', syncEnumControls);
+  syncEnumControls();
 
   function showError(msg) {
     if (!errorEl) return;
@@ -408,7 +464,8 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
     const allowNone = !!(allowNoneInput && allowNoneInput.checked);
     const isList = typeVal === 'list_str' || typeVal === 'list_float';
     const examples = isList ? readListExamplesFromDOM() : readScalarExamplesFromDOM();
-    return { key, type: typeVal, description, examples, allowNone };
+    const { error: _error, ...allowed } = readAllowedValues();
+    return { key, type: typeVal, description, examples, allowNone, ...allowed };
   }
 
   function save() {
@@ -419,6 +476,11 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
     }
     if (!payload.description) {
       showError('Please enter a field description.');
+      return false;
+    }
+    const allowedProblem = readAllowedValues().error;
+    if (allowedProblem) {
+      showError(allowedProblem);
       return false;
     }
     const otherKeys = fields
@@ -453,12 +515,14 @@ export function renderPromptFieldCards({ fields, container, outputTypes, onChang
     const card = document.createElement('div');
     card.className = 'prompt-output-field-card';
     const displayName = (field.key || '').trim() || 'Unnamed field';
+    const allowedLabel = allowedValuesLabel(field);
     const openEditor = () => onEdit
       ? onEdit(index)
       : openPromptFieldEditor({ fields, fieldIndex: index, outputTypes, onDone: onChange });
     card.innerHTML = `
       <div class="prompt-output-field-card-inner" tabindex="0" role="button">
         <span class="prompt-output-field-card-name">${escapeHtml(displayName)}</span>
+        ${allowedLabel ? `<span class="prompt-output-field-card-allowed" title="${escapeHtml(allowedValuesTitle(field))}">${escapeHtml(allowedLabel)}</span>` : ''}
       </div>
       <button type="button" class="prompt-output-field-card-remove" aria-label="Remove field">×</button>
     `;

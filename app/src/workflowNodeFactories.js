@@ -1,3 +1,4 @@
+import { fieldAllowedValues } from './outputFieldEnum.js';
 import { reviewSettingsOverrides } from './nodeSettings.js';
 import { optimizationApplyBlockReason } from './evaluationHistory.js';
 import { generateDisplayName, isDefaultGenerateName } from './nodeLabels.js';
@@ -236,7 +237,7 @@ export function createWorkflowNodeFactories(deps = {}) {
         examples: (outputFormat.examples || []).map((r) => r[key]).filter((v) => v != null && v !== ''),
       }));
     }
-    ofList = ofList.map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true }));
+    ofList = ofList.map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true, ...fieldAllowedValues(o) }));
     node.dataset.promptOutputFormat = JSON.stringify(ofList);
     node.dataset.promptOutputReturnShape = outputFormat?.returnShape ?? 'single';
     const position = allocateNodePosition(left, top);

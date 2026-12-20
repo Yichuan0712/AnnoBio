@@ -1,8 +1,9 @@
+import { fieldAllowedValues } from './outputFieldEnum.js';
 import { fillModelPicker, pickedModel } from './modelPicker.js';
 import { attachModalPaneCycle } from './paneToggleButton.js';
 import { isTaskLocked } from './runTaskLocks.js';
 import { openPromptSchemaEditor } from './promptSchemaUi.js';
-import { promptPlaceholders } from './promptText.js';
+import { extractInputFields, promptPlaceholders } from './promptText.js';
 
 /**
  * Prompt detail modal: view/edit the prompt text (in place) and the output schema.
@@ -152,6 +153,7 @@ function readSavedPromptSnapshotFromNode(node) {
           description: o.description ?? '',
           examples: o.examples || [],
           allowNone: o.allowNone === true,
+          ...fieldAllowedValues(o),
         }))
       : [];
     returnShape = node.dataset.promptOutputReturnShape || 'single';
@@ -248,7 +250,7 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
   if (sourceNode) {
     try {
       const raw = JSON.parse(sourceNode.dataset.promptOutputFormat || '[]');
-      const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true }));
+      const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true, ...fieldAllowedValues(o) }));
       outputFormat = { returnShape: sourceNode.dataset.promptOutputReturnShape || 'table', fields };
     } catch (_) {}
   }
@@ -454,6 +456,7 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
     description: o.description ?? '',
     examples: (o.examples || []).map((ex) => (Array.isArray(ex) ? ex.slice() : ex)),
     allowNone: o.allowNone === true,
+    ...fieldAllowedValues(o),
   }));
   let currentSchemaReturnShape = outputFormat.returnShape || 'table';
   const schemaWrap = overlay.querySelector('.prompt-detail-schema-wrap');
@@ -556,6 +559,7 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
       fields: currentSchemaFields,
       returnShape: currentSchemaReturnShape,
       renderPreview: (fields, shape) => schemaToViewHtml(fields, shape, { showEmptyTable: true }),
+      getInputNames: () => extractInputFields(currentText),
       onChange({ fields, returnShape }) {
         currentSchemaFields = fields;
         currentSchemaReturnShape = returnShape;

@@ -4,6 +4,7 @@
  * Edges use stable node ids and a type field for future extensibility.
  */
 
+import { fieldAllowedValues } from './outputFieldEnum.js';
 import { generateDisplayName } from './nodeLabels.js';
 import { canonicalJson } from './runHistorySignature.js';
 import { openPromptDetailModal } from './promptDetailModal.js';
@@ -2943,7 +2944,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     let outputFormat = { returnShape: 'single', fields: [] };
     try {
       const raw = JSON.parse(node.dataset.promptOutputFormat || '[]');
-      const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true }));
+      const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true, ...fieldAllowedValues(o) }));
       outputFormat = { returnShape: node.dataset.promptOutputReturnShape || 'single', fields };
     } catch (_) {}
     return {
@@ -3699,7 +3700,7 @@ export function buildWorkflowCanvas(root, options = {}) {
       let outputFormat = { returnShape: 'single', fields: [] };
       try {
         const raw = JSON.parse(node.dataset.promptOutputFormat || '[]');
-        const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true }));
+        const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true, ...fieldAllowedValues(o) }));
         outputFormat = { returnShape: node.dataset.promptOutputReturnShape || 'single', fields };
       } catch (_) {}
       const uniqueName = findUniquePromptName(node.dataset.promptName || '', isNewVersion);
@@ -5192,7 +5193,7 @@ export function buildWorkflowCanvas(root, options = {}) {
       let outputFormat = [];
       try {
         const raw = JSON.parse(node.dataset.promptOutputFormat || '[]');
-        const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true }));
+        const fields = (Array.isArray(raw) ? raw : []).map((o) => ({ key: o.key || '', type: o.type || 'str', description: o.description ?? '', examples: o.examples || [], allowNone: o.allowNone === true, ...fieldAllowedValues(o) }));
         const returnShape = node.dataset.promptOutputReturnShape || 'single';
         outputFormat = { returnShape, fields };
       } catch (_) {

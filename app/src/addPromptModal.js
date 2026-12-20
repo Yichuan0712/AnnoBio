@@ -1,3 +1,4 @@
+import { fieldAllowedValues } from './outputFieldEnum.js';
 import { mountPromptSchemaSettings, validatePromptSchema } from './promptSchemaUi.js';
 import { inputsToViewHtml, schemaToViewHtml } from './promptDetailModal.js';
 import { extractInputFields } from './promptText.js';
@@ -165,6 +166,7 @@ export function openAddPromptModal(workflowCanvasApi) {
   const schemaSettings = mountPromptSchemaSettings(overlay.querySelector('.prompt-schema-settings'), {
     fields: outputFields,
     returnShape: outputReturnShape,
+    getInputNames: () => extractInputFields(textInput.value),
     onChange({ fields, returnShape }) {
       outputFields = fields;
       outputReturnShape = returnShape;
@@ -270,6 +272,7 @@ export function openAddPromptModal(workflowCanvasApi) {
         description: (o.description ?? '').trim() || '',
         examples: (o.examples || []).map((ex) => (Array.isArray(ex) ? ex.slice() : ex)),
         allowNone: o.allowNone === true,
+        ...fieldAllowedValues(o),
       })),
     };
     const schemaError = validatePromptSchema(outputFormat.fields);
