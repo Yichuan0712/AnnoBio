@@ -543,6 +543,8 @@ class LiteLLMEngine(BaseEngine):
             "max_tokens": int(model_config.get("max_tokens") or 8192),
             "response_format": response_format(output_schema),
         }
+        # The Generate node's generation parameters (temperature, seed, ...), when it set any.
+        kwargs.update(model_config.get("params") or {})
         # When ANNOBIO_API_KEY is blank, LiteLLM can use its normal provider-specific variables
         # such as OPENAI_API_KEY or ANTHROPIC_API_KEY.
         if api_key:
@@ -613,6 +615,8 @@ class OpenRouterEngine(BaseEngine):
             "max_tokens": int(model_config.get("max_tokens") or 8192),
             "response_format": response_format(output_schema),
         }
+        # The Generate node's generation parameters (temperature, seed, ...), when it set any.
+        payload.update(model_config.get("params") or {})
         response = self._post(f"{base_url}/chat/completions", headers, payload)
         if response.status_code == 400 and any(
             token in response.text.lower() for token in ("response_format", "json_schema", "structured output", "not supported")

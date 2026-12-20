@@ -73,3 +73,14 @@ def settings_for_model(settings: dict, credential_id) -> dict:
     merged = {**settings, **{key: own[key] for key in MODEL_SETTING_RANGES if key in own}}
     merged["run_params"] = dict(own.get("run_params") or {})
     return merged
+
+
+def with_node_overrides(merged: dict, overrides: dict | None) -> dict:
+    """settings_for_model's result with a Generate node's settings_overrides on top: the number settings
+    replace the model's, and the node's run_params merge over the model's per parameter (the node's
+    value wins; a parameter the node leaves out keeps the model's value)."""
+    overrides = dict(overrides or {})
+    node_params = overrides.pop("run_params", None) or {}
+    out = {**merged, **overrides}
+    out["run_params"] = {**(merged.get("run_params") or {}), **node_params}
+    return out

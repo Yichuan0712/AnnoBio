@@ -131,6 +131,9 @@ def export_compiled_pipeline(*, spec, name, models=None, author_name="", generat
                 raise render.PipelineExportError(f'Prompt "{title}" needs resolved Generate settings.')
             model = render._example_model_config(cfg["settings"]["run_max_tokens"],
                                                  cfg["settings"]["run_max_retries"])
+            if cfg["settings"].get("run_params"):
+                # The Generate node's own generation parameters (temperature, seed, ...), sent with each call.
+                model["params"] = dict(cfg["settings"]["run_params"])
             title, prompt_config, module_source = render._prompt_module(title, cfg, model, metadata)
             module = f"prompt_{number:02d}_{render._identifier(title, 'prompt')}"
             step = {"type": "prompt", "id": source[jid]["node_ids"][0], "run_id": source[jid]["node_ids"][1],

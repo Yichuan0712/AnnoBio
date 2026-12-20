@@ -16,12 +16,15 @@ import re
 from typing import Any
 
 if __package__:
+    from .model_params import validate_run_params
     from .process_outputs import detect_process_outputs
 else:
+    from model_params import validate_run_params
     from process_outputs import detect_process_outputs
 
 
 RUN_SETTINGS = {"run_max_tokens": (256, 131072), "run_max_retries": (0, 5), "run_concurrency": (1, 10)}
+# runSettings may also hold "run_params" (model_params.py), the node's own generation parameters.
 CELL_TYPES = {"text", "image", "pdf"}
 OUTPUT_TYPES = {"str", "float", "list_str", "list_float"}
 PLACEHOLDER = re.compile(r"(?<!\{)\{([^{}]+)\}(?!\})")
@@ -379,6 +382,15 @@ class _Compiler:
                 settings[key] = value
         if unresolved:
             self.report("UNRESOLVED_RUN_DEFAULTS", rid, "runSettings", "Supply Generate defaults before starting an execution.", "warning")
+        # The node's own generation parameters (temperature, seed, ...); merged over its model's at run time.
+        if overrides.get("run_params") is not None:
+            try:
+                params = validate_run_params(overrides["run_params"])
+            except ValueError as exc:
+                self.report("INVALID_RUN_PARAMS", rid, "runSettings.run_params", str(exc))
+            else:
+                if params:
+                    settings["run_params"] = params
         mapping = self.obj(run.get("runInputToColumn"), rid, "runInputToColumn")
         self.jobs[jid] = {"id": jid, "type": "llm", "inputs": {"data": aid}, "outputs": {}, "depends_on": [],
                           # input_types is filled from the mapped columns in validate_llm_inputs.

@@ -115,8 +115,9 @@ class PipelineRunConflict(RuntimeError):
 
 def _apply_model_settings(job: dict, settings: dict, credential_id: str, node_overrides: Any) -> None:
     """The Generate's model's own Max tokens / Concurrency (Settings, "Per model") replace the shared
-    values the compiler used; settings a Generate node saved for itself still win. The model's
-    generation parameters (run_params) come only from Settings."""
+    values the compiler used; settings a Generate node saved for itself still win. The generation
+    parameters (run_params) are the model's from Settings with the node's own (runSettings.run_params,
+    which the compiler put in the job) merged over them per parameter: the node's value wins."""
     if isinstance(node_overrides, str):
         try:
             node_overrides = json.loads(node_overrides or "{}")
@@ -126,8 +127,9 @@ def _apply_model_settings(job: dict, settings: dict, credential_id: str, node_ov
         node_overrides = {}
     own = settings_for_model(settings, credential_id)
     config = job["config"]
-    if own["run_params"]:
-        config.setdefault("settings", {})["run_params"] = own["run_params"]
+    params = {**own["run_params"], **((config.get("settings") or {}).get("run_params") or {})}
+    if params:
+        config.setdefault("settings", {})["run_params"] = params
     for key in ("run_max_tokens", "run_concurrency"):
         if key in node_overrides or own.get(key) is None:
             continue
@@ -146,6 +148,7 @@ class PipelineRunner:
         compiler: Callable[..., dict] = compile_pipeline,
         llm_adapter: Callable[..., dict] = execute_llm_job,
         process_adapter: Callable[..., dict] = execute_process_job,
+        param_support: Callable[[str], list[str] | None] | None = None,
     ):
         self.root = Path(root)
         self.credential_resolver = credential_resolver
@@ -153,6 +156,9 @@ class PipelineRunner:
         self.compiler = compiler
         self.llm_adapter = llm_adapter
         self.process_adapter = process_adapter
+        # credential id -> the generation parameters its model takes, or None when unknown; a Generate
+        # node's own run_params outside that list are refused when a run starts.
+        self.param_support = param_support
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
         self._cancel_events: dict[str, threading.Event] = {}
@@ -364,6 +370,7 @@ class PipelineRunner:
         bindings: dict[str, str] = {}
         resolved_credentials: dict[str, dict] = {}
         execution_models: dict[str, dict] = {}
+        unsupported_params: list[dict] = []
         for job in spec["jobs"]:
             if job["type"] != "llm":
                 continue
@@ -376,6 +383,19 @@ class PipelineRunner:
                 raise ValueError(f'Credential "{credential_id}" was not found.')
             bindings[job["id"]] = credential_id
             resolved_credentials[job["id"]] = credential
+            node_params = dict((job["config"].get("settings") or {}).get("run_params") or {})
+            if node_params and self.param_support:
+                supported = self.param_support(credential_id)
+                unsupported = sorted(set(node_params) - set(supported)) if supported is not None else []
+                if unsupported:
+                    unsupported_params.append({
+                        "severity": "error", "code": "UNSUPPORTED_RUN_PARAM", "node_id": run_node_id,
+                        "node_name": str((nodes.get(run_node_id) or {}).get("runName") or run_node_id),
+                        "field": "runSettings.run_params",
+                        "message": (f'{", ".join(unsupported)} cannot be set for model '
+                                    f'{credential.get("model") or credential.get("llm") or credential_id}; '
+                                    f'it takes {", ".join(supported) or "no generation parameters"}.'),
+                    })
             _apply_model_settings(job, settings, credential_id, (nodes.get(run_node_id) or {}).get("runSettings"))
             execution_models[job["id"]] = {
                 "model": str(credential.get("model") or credential.get("llm") or ""),
@@ -383,6 +403,8 @@ class PipelineRunner:
                 "base_url": str(credential.get("base_url") or ""),
             }
 
+        if unsupported_params:
+            raise PipelineCompileFailure(unsupported_params)
         artifact_defs = {item["id"]: item for item in spec["artifacts"]}
         known_rows = {logical_id: len(table["rows"]) for logical_id, table in input_tables.items()}
         plan_jobs = []

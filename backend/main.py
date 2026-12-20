@@ -76,8 +76,8 @@ from llm import (
     supported_run_params as llm_supported_run_params,
     structured_modes as llm_structured_modes,
 )
-from model_params import param_fields
-from model_settings import clean_model_settings, settings_for_model, validate_model_settings
+from model_params import param_fields, validate_run_params
+from model_settings import clean_model_settings, settings_for_model, validate_model_settings, with_node_overrides
 from pipeline_export import PipelineExportError, build_pipeline_archive
 from pipeline_runner import (
     PipelineCompileFailure,
@@ -337,8 +337,10 @@ class SettingsPatch(BaseModel):
 
 
 # Settings a single Generate node / Review-capable Score node may override for its own jobs (Generate settings /
-# Review settings dialogs); anything else in a request's settings_overrides is rejected.
-RUN_SETTINGS_OVERRIDE_KEYS = frozenset({"run_max_tokens", "run_max_retries", "run_concurrency"})
+# Review settings dialogs); anything else in a request's settings_overrides is rejected. A Generate's
+# "run_params" are its own generation parameters (model_params.py: temperature, seed, ...), merged over
+# its model's run_params per parameter (model_settings.with_node_overrides).
+RUN_SETTINGS_OVERRIDE_KEYS = frozenset({"run_max_tokens", "run_max_retries", "run_concurrency", "run_params"})
 REVIEW_SETTINGS_OVERRIDE_KEYS = frozenset({
     "review_max_tokens",
     "review_max_failed_rows",
@@ -361,8 +363,15 @@ def _validate_settings_overrides(overrides: dict | None, allowed: frozenset) -> 
     unknown = sorted(set(overrides) - allowed)
     if unknown:
         raise ValueError(f"Unsupported settings override: {', '.join(unknown)}")
+    overrides = dict(overrides)
+    params = overrides.pop("run_params", None)
     patch = SettingsPatch(**overrides)
-    return {k: v for k, v in patch.model_dump().items() if k in allowed and v is not None}
+    out = {k: v for k, v in patch.model_dump().items() if k in allowed and v is not None}
+    if params is not None:
+        params = validate_run_params(params)
+        if params:
+            out["run_params"] = params
+    return out
 
 
 class CredentialResponse(BaseModel):
@@ -417,7 +426,7 @@ class RunRequest(BaseModel):
         return self
     output_schema: dict = Field(..., description="return_shape + fields: [{ key, type, description?, allow_none? }]")
     run_node_id: str | None = Field(default=None, description="Frontend Generate node id for correlation when polling")
-    settings_overrides: dict | None = Field(default=None, description="Per-Generate-node run_max_tokens / run_max_retries / run_concurrency")
+    settings_overrides: dict | None = Field(default=None, description="Per-Generate-node run_max_tokens / run_max_retries / run_concurrency / run_params ({temperature, seed, ...}, merged over the model's)")
 
     @field_validator("settings_overrides")
     @classmethod
@@ -725,6 +734,7 @@ def _get_pipeline_runner() -> PipelineRunner:
                 PIPELINE_RUNS_DIR,
                 credential_resolver=_pipeline_credential,
                 settings_loader=_load_settings,
+                param_support=_credential_param_support,
             )
         return _pipeline_runner_instance
 
@@ -1179,8 +1189,38 @@ def credential_run_params(credential_id: str):
     cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None)
     if not cred:
         raise HTTPException(status_code=404, detail="Credential not found")
+    return {"params": param_fields(_supported_param_names(cred) or [])}
+
+
+def _credential_param_support(credential_id: str) -> list[str] | None:
+    """The generation parameters this credential's model takes, or None when that cannot be known
+    (unknown credential, custom endpoint, no catalog entry, or nothing found): a Generate node's own
+    run_params are then sent as given, and a parameter the provider rejects is left out (llm.py)."""
+    cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None)
+    if not cred:
+        return None
+    names = _supported_param_names(cred)
     if hosted_model.is_builtin(cred):
-        return {"params": []}
+        return []
+    return names or None
+
+
+def _unsupported_node_params(credential_id: str, overrides: dict | None) -> str | None:
+    """The error for node run_params the model is known not to take, or None."""
+    params = (overrides or {}).get("run_params") or {}
+    if not params:
+        return None
+    supported = _credential_param_support(credential_id)
+    unsupported = sorted(set(params) - set(supported)) if supported is not None else []
+    if not unsupported:
+        return None
+    return (f"settings_overrides.run_params: {', '.join(unsupported)} cannot be set for this model; "
+            f"it takes {', '.join(supported) or 'no generation parameters'}.")
+
+
+def _supported_param_names(cred: dict) -> list[str]:
+    if hosted_model.is_builtin(cred):
+        return []
     provider = _credential_provider(cred)
     model = _credential_model(cred)
     openrouter_parameters = None
@@ -1193,13 +1233,12 @@ def credential_run_params(credential_id: str):
         except Exception:
             entry = None
         openrouter_parameters = entry.get("parameters") if entry else None
-    names = llm_supported_run_params(
+    return llm_supported_run_params(
         provider, model, _credential_base_url(cred),
         openrouter_parameters=openrouter_parameters,
         custom_endpoint=provider != "openrouter" and bool(_credential_base_url(cred))
         and provider not in DEFAULT_BASE_URLS_BY_PROVIDER,
     )
-    return {"params": param_fields(names)}
 
 
 @app.post("/api/credentials/detect")
@@ -1774,7 +1813,7 @@ def _do_run_work(
             output_fields.append({"display": display, "key": name})
 
         total = len(prompts)
-        run_settings = {**settings_for_model(_load_settings(), credential_id), **(settings_overrides or {})}
+        run_settings = with_node_overrides(settings_for_model(_load_settings(), credential_id), settings_overrides)
         run_max_tokens = run_settings.get("run_max_tokens") or DEFAULT_SETTINGS["run_max_tokens"]
         run_params = dict(run_settings.get("run_params") or {})  # Settings → Generate, this model's own
         with _run_jobs_lock:
@@ -1957,6 +1996,9 @@ def _do_run_work(
 @app.post("/api/run")
 def run_prompts(body: RunRequest):
     """Start run in background; returns 202 with run_id. Poll GET /api/run/result/{run_id}. Worker stops if client stops polling."""
+    unsupported = _unsupported_node_params(body.credential_id, body.settings_overrides)
+    if unsupported:
+        raise HTTPException(status_code=400, detail=unsupported)
     run_id = str(uuid.uuid4())
     with _run_jobs_lock:
         # At most one active worker per canvas Generate node: supersede any still-running job for this node.
@@ -3690,7 +3732,7 @@ def _engine_task_hooks(body: ReviewRequest, st: dict) -> dict:
     if not cred.get("api_key"):
         return {}
     # The same settings a Run (and so Verify) uses: this model's settings, then the Generate node's overrides.
-    run_settings = {**settings_for_model(_load_settings(), body.run_credential_id), **(body.run_settings or {})}
+    run_settings = with_node_overrides(settings_for_model(_load_settings(), body.run_credential_id), body.run_settings)
     run_row = make_row_runner(provider=_credential_provider(cred), model=_credential_model(cred) or "",
                               api_key=cred.get("api_key", ""), base_url=_credential_base_url(cred),
                               output_schema=body.output_schema, run_settings=run_settings,
