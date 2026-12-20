@@ -3240,7 +3240,6 @@ export function buildWorkflowCanvas(root, options = {}) {
     loadEvaluationRecord,
     resolveRunCredentialId,
     prefillNewNode: (node) => prefillNewNode(node),
-    runReviewStart,
     DATASET_BORDER_COLORS,
     normalizeDatasetColorIndex,
     chooseAutomaticNodeColorIndex,
@@ -3332,7 +3331,6 @@ export function buildWorkflowCanvas(root, options = {}) {
     reconcileHistory,
     reconcileRunHistory,
     resolveRunCredentialId,
-    prefillNewNode: (node) => prefillNewNode(node),
     pendingReviewNodeIds,
     pendingReviews,
     registerPendingReview,
@@ -4717,31 +4715,6 @@ export function buildWorkflowCanvas(root, options = {}) {
   }
   document.addEventListener('workflow:create-optimize', (e) => {
     if (e.detail?.scoreNodeId) void openNewOptimize(e.detail.scoreNodeId, e.detail.at || null);
-  });
-
-  document.addEventListener('workflow:add-prompt-review-node', (e) => {
-    const scoreNodeId = e.detail?.scoreNodeId || '';
-    try {
-      const created = addPromptReviewNode({
-        scoreNodeId,
-        name: e.detail?.name,
-        left: Number.isFinite(Number(e.detail?.left)) ? Number(e.detail.left) : undefined,
-        top: Number.isFinite(Number(e.detail?.top)) ? Number(e.detail.top) : undefined,
-        ensureUniqueName: e.detail?.ensureUniqueName === true,
-        reviewCredentialId: e.detail?.reviewCredentialId,
-        evaluateRecordId: e.detail?.evaluateRecordId,
-        evaluateNodeId: e.detail?.evaluateNodeId,
-        reviewMethodId: e.detail?.reviewMethodId,
-        reviewSettings: e.detail?.reviewSettings,
-      });
-      if (!e.detail) e.detail = {};
-      e.detail.reviewNodeId = created.reviewNodeId;
-      e.detail.registerPendingReview = registerPendingReview;
-      if (e.detail.at) {
-        placeNewNodeAt(getNodeById(created.reviewNodeId), e.detail.at);
-        updateEdges();
-      }
-    } catch (_) {}
   });
 
   document.addEventListener('workflow:review-stream-started', (e) => {
