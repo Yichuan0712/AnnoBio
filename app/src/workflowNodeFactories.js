@@ -80,6 +80,7 @@ export function createWorkflowNodeFactories(deps = {}) {
     loadStaleRecord,
     resumeReviewNode,
     startReviewNode,
+    stopReviewNode,
     applyReviewSuggestions,
     openSamplerDetailModal,
     openDatasetDetailModal,
@@ -1094,6 +1095,7 @@ export function createWorkflowNodeFactories(deps = {}) {
       openReviewDetailModal({
         node,
         onStartOptimize,
+        onStopOptimize: () => stopReviewNode(node.dataset.nodeId),
         getPayload,
         getReviewResult,
         updateReviewResult,

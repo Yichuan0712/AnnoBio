@@ -3223,6 +3223,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     runScoreNode: (nodeId, options) => runScoreNode(nodeId, options),
     resumeReviewNode: (nodeId) => resumeReviewNode(nodeId),
     startReviewNode: (nodeId) => startReviewNode(nodeId),
+    stopReviewNode: (nodeId) => stopReviewNode(nodeId),
     applyReviewSuggestions: (options) => applyReviewSuggestions(options),
     openSamplerDetailModal,
     openDatasetDetailModal,

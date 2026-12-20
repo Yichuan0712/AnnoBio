@@ -30,7 +30,6 @@ import {
   parseNumericSuggestionId,
 } from './reviewSuggestionIds.js';
 import { BACKEND_API_BASE } from './backendConfig.js';
-import { REVIEW_FIELDS, parseObject } from './nodeSettingsDefaults.js';
 import { mountNodeSettings } from './nodeSettingsBinding.js';
 import { evaluateScoreOutputGt } from './scoreOutputGtMatcher.js';
 
@@ -2047,44 +2046,17 @@ function setupReviewRightTabs(overlay) {
   });
 }
 
-const MODEL_NOTE_READ_ONLY = 'What this Optimize ran with (read-only). For other settings, click Optimize prompt in the Evaluate window to create a new Optimize.';
+const MODEL_NOTE_STARTED = 'What this Optimize ran with. For other settings, click Optimize prompt in the Evaluate window to create a new Optimize.';
 const MODEL_NOTE_EDITABLE = 'What this Optimize runs with: choose the model and method, then click Optimize. Saved in this node and the project.';
 
 /** Optimize window → Model settings tab: the model, method and limits this Optimize ran with, read from its node. */
-async function showRunModelSettings(overlay, node) {
-  const host = overlay.querySelector('#review-detail-model-settings');
-  if (!host) return;
-  const form = overlay.querySelector('.review-detail-model-form');
-  if (form) { form.hidden = true; form.innerHTML = ''; }
-  host.hidden = false;
-  const note = overlay.querySelector('.review-detail-model-note');
-  if (note) note.textContent = MODEL_NOTE_READ_ONLY;
-  const fetchJson = (path, fallback) => fetch(`${BACKEND_API_BASE}${path}`).then((res) => (res.ok ? res.json() : fallback)).catch(() => fallback);
-  const [credentials, methodsData] = await Promise.all([fetchJson('/api/credentials', []), fetchJson('/api/review/methods', null)]);
-  const data = node?.dataset || {};
-  const credentialId = String(data.reviewCredentialId || '').trim();
-  const credential = (Array.isArray(credentials) ? credentials : []).find((c) => c.id === credentialId);
-  const model = credential ? (credential.model || credential.llm || credential.id)
-    : (String(data.reviewModel || '').trim() || (credentialId ? 'A model not on this computer' : 'Not recorded'));
-  const methodId = String(data.reviewMethodId || data.reviewMethod || '').trim();
-  const method = (methodsData?.methods || []).find((m) => m.id === methodId);
-  const settings = parseObject(data.reviewSettings);
-  const rows = [['Model', model], ['Method', method?.label || methodId || 'Not recorded']];
-  // The limits its method uses (as the settings form lists them).
-  REVIEW_FIELDS.filter((f) => !f.methods || f.methods.includes(methodId || 'annobio_engine_v2')).forEach((field) => {
-    if (settings[field.key] == null || settings[field.key] === '') return;
-    const value = field.type === 'bool' ? (settings[field.key] ? 'On' : 'Off') : String(settings[field.key]);
-    rows.push([field.label, value]);
-  });
-  host.innerHTML = rows.map(([label, value]) => `<span class="dataset-meta-label">${escapeHtml(label)}</span><span class="review-detail-model-settings__value">${escapeHtml(value)}</span>`).join('');
-}
 
 
 /**
  * onStartOptimize: starts this Optimize with its node's settings (resolves true when it started). While the
  * Optimize has not started, the Model settings tab is the editable settings form with an Optimize button.
  */
-export function openReviewDetailModal({ node, getPayload, getReviewResult, updateReviewResult, onExportNewPrompt, getApplyBlockReason, onResumeReview, getIsReviewStreaming, onStartOptimize = null }) {
+export function openReviewDetailModal({ node, getPayload, getReviewResult, updateReviewResult, onExportNewPrompt, getApplyBlockReason, onResumeReview, getIsReviewStreaming, onStartOptimize = null, onStopOptimize = null }) {
    const saved = getReviewResult ? getReviewResult() : null;
   const reviewName = (node?.querySelector?.('.workflow-node__title')?.textContent?.trim()) || 'Optimize';
   const title = `Optimize: ${reviewName}`;
@@ -2117,8 +2089,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
             <div class="review-detail-tab-panels">
               <div class="review-detail-tab-panel" id="review-detail-panel-model" role="tabpanel" aria-labelledby="review-detail-tab-model" data-panel="model">
                 <p class="settings-tab-intro review-detail-model-note"></p>
-                <div class="review-detail-model-form" hidden></div>
-                <div class="review-detail-model-settings" id="review-detail-model-settings"></div>
+                <div class="review-detail-model-form"></div>
               </div>
               <div class="review-detail-tab-panel review-detail-tab-panel--active" id="review-detail-panel-analysis" role="tabpanel" aria-labelledby="review-detail-tab-analysis" data-panel="analysis">
                 <div class="review-detail-row-diagnostics" id="review-detail-row-diagnostics"></div>
@@ -2264,6 +2235,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
       const started = await onResumeReview?.();
       if (started) resumeBtn.hidden = true;
       else syncResumeButton();
+      syncStartButton();  // the Model settings button shows Stop while it runs again
     } catch (_) {
       syncResumeButton();
     }
@@ -2282,74 +2254,108 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
     document.removeEventListener('workflow:history-resolved', syncEvidence);
     if (reviewNodeId) document.removeEventListener('workflow:save-review-result', onSaveReviewResult);
     if (reviewNodeId) document.removeEventListener('workflow:review-stream-ended', onReviewStreamEnded);
+    document.removeEventListener('workflow:review-stream-ended', onStreamEnded);
     delete overlay._reviewDetailReconcile;
     delete overlay._reviewDetailSyncApply;
     overlay.remove();
     document.body.style.overflow = '';
   }
 
+  // Model settings tab: the settings form, as in the Generate window. Before it starts it is editable and the
+  // Optimize button starts it; once started the same form stays, greyed out, and the button stays too:
+  // Stop while it runs, then "Optimize again" (disabled: a new Optimize is made from the Evaluate window).
   let settingsForm = null;
   let awaitingStart = notStarted;
-  // The Optimize button (bottom right, like the Generate window's Run): only on the Model settings tab of an
-  // Optimize that has not started.
   const startRow = overlay.querySelector('.review-detail-start-row');
+  const formHost = overlay.querySelector('.review-detail-model-form');
+  const modelNote = overlay.querySelector('.review-detail-model-note');
+  const analysisTab = overlay.querySelector('#review-detail-tab-analysis');
+  const isRunning = () => typeof getIsReviewStreaming === 'function' && getIsReviewStreaming();
+  // Shown on the Model settings tab only. Decide from the tab clicked, not from overlay.dataset (the tab
+  // switcher may not have updated it yet: with a real click, microtasks run between listeners).
   function syncStartRow(tab = overlay.dataset.reviewRightTab) {
-    startRow.hidden = !awaitingStart || tab !== 'model';
+    startRow.hidden = tab !== 'model';
   }
-  // Decide from the tab clicked, not from overlay.dataset (the tab switcher may not have updated it yet:
-  // with a real click, microtasks run between listeners, so reading it here lagged one click behind).
   overlay.querySelectorAll('.review-detail-right-tabs .review-detail-tab').forEach((btn) => btn.addEventListener('click', () => syncStartRow(btn.dataset.tab)));
+  function setButton(label, { primary = false, danger = false, disabled = false, title = '' } = {}) {
+    startBtn.textContent = label;
+    startBtn.disabled = disabled;
+    startBtn.title = title;
+    startBtn.classList.toggle('btn-primary', primary);
+    startBtn.classList.toggle('btn-secondary', !primary);
+    startBtn.classList.toggle('btn-danger', danger);
+  }
   function syncStartButton() {
-    const hasModel = Boolean(String(node?.dataset?.reviewCredentialId || '').trim());
-    startBtn.disabled = !hasModel;
-    startBtn.title = hasModel ? '' : 'Choose a model first';
+    if (awaitingStart) {
+      const hasModel = Boolean(String(node?.dataset?.reviewCredentialId || '').trim());
+      setButton('Optimize', { primary: true, disabled: !hasModel, title: hasModel ? '' : 'Choose a model first' });
+    } else if (isRunning()) {
+      setButton('Stop', { danger: true });
+    } else {
+      setButton('Optimize again', { disabled: true, title: 'To optimize again, click Optimize prompt in the Evaluate window: it creates a new Optimize.' });
+    }
   }
-  if (notStarted) {
-    overlay.querySelector('.review-detail-model-note').textContent = MODEL_NOTE_EDITABLE;
-    overlay.dataset.reviewRightTab = 'model';
+  function showStarted() {
+    modelNote.textContent = MODEL_NOTE_STARTED;
+    settingsForm?.setDisabled(true);
     syncStartButton();
-    const formHost = overlay.querySelector('.review-detail-model-form');
-    formHost.hidden = false;
-    overlay.querySelector('#review-detail-model-settings').hidden = true;
-    // The first tab is named after the chosen method's stage ("Issue analysis" for AnnoBio Optimizer,
-    // "Evolve" for GEPA, ...), as it is once results arrive (updateAnalysisTabLabel), and follows a change.
-    const analysisTab = overlay.querySelector('#review-detail-tab-analysis');
-    const methodsReady = fetch(`${BACKEND_API_BASE}/api/review/methods`)
-      .then((res) => (res.ok ? res.json() : null)).then((data) => data?.methods || []).catch(() => []);
-    const labelAnalysisTab = async () => {
-      const methodId = String(node?.dataset?.reviewMethodId || '').trim();
-      const stages = (await methodsReady).find((m) => m.id === methodId)?.stages || [];
-      const stage = stages.length >= 2 ? stages[stages.length - 2] : stages[0];
-      if (analysisTab && awaitingStart) analysisTab.textContent = String(stage?.label || '').trim() || 'Issue analysis';
-    };
-    void labelAnalysisTab();
-    void mountNodeSettings(formHost, node, { modelLocked: false, onChange: () => { syncStartButton(); void labelAnalysisTab(); } })
-      .then((form) => { settingsForm = form; });
-    startBtn.addEventListener('click', async () => {
-      if (settingsForm && settingsForm.read() === null) { overlay.querySelector('#review-detail-tab-model')?.click(); return; }
-      syncStartButton();
-      if (startBtn.disabled) return;
-      startBtn.disabled = true;
-      startBtn.textContent = 'Starting…';
-      settingsForm?.setDisabled(true);
-      let started = false;
-      try { started = await onStartOptimize(); } catch (_) { started = false; }
-      if (!overlay.isConnected) return;
-      if (!started) {
-        startBtn.textContent = 'Optimize';
-        settingsForm?.setDisabled(false);
-        syncStartButton();
-        return;
-      }
-      // Started: its settings become the record of what it ran with, and the analysis shows.
-      settingsForm = null;
-      awaitingStart = false;
-      void showRunModelSettings(overlay, node);
-      overlay.querySelector('#review-detail-tab-analysis')?.click();
-    });
-  } else {
-    void showRunModelSettings(overlay, node);
   }
+  // The first tab is named after the chosen method's stage ("Issue analysis" for AnnoBio Optimizer,
+  // "Evolve" for GEPA, ...), as it is once results arrive (updateAnalysisTabLabel), and follows a change.
+  const methodsReady = fetch(`${BACKEND_API_BASE}/api/review/methods`)
+    .then((res) => (res.ok ? res.json() : null)).then((data) => data?.methods || []).catch(() => []);
+  const labelAnalysisTab = async () => {
+    const methodId = String(node?.dataset?.reviewMethodId || '').trim();
+    const stages = (await methodsReady).find((m) => m.id === methodId)?.stages || [];
+    const stage = stages.length >= 2 ? stages[stages.length - 2] : stages[0];
+    if (analysisTab && awaitingStart) analysisTab.textContent = String(stage?.label || '').trim() || 'Issue analysis';
+  };
+  if (notStarted) {
+    modelNote.textContent = MODEL_NOTE_EDITABLE;
+    overlay.dataset.reviewRightTab = 'model';
+    void labelAnalysisTab();
+  } else {
+    modelNote.textContent = MODEL_NOTE_STARTED;
+  }
+  syncStartButton();
+  void mountNodeSettings(formHost, node, {
+    modelLocked: !notStarted,
+    onChange: () => { if (awaitingStart) { syncStartButton(); void labelAnalysisTab(); } },
+  }).then((form) => {
+    settingsForm = form;
+    if (!awaitingStart) form.setDisabled(true);
+  });
+  startBtn.addEventListener('click', async () => {
+    if (!awaitingStart) {
+      if (!isRunning()) return;
+      // Stop: the window learns it ended from workflow:review-stream-ended.
+      setButton('Stopping…', { danger: true, disabled: true });
+      try { await onStopOptimize?.(); } catch (_) {}
+      if (overlay.isConnected && !isRunning()) syncStartButton();
+      return;
+    }
+    if (settingsForm && settingsForm.read() === null) { overlay.querySelector('#review-detail-tab-model')?.click(); return; }
+    syncStartButton();
+    if (startBtn.disabled) return;
+    setButton('Starting…', { primary: true, disabled: true });
+    settingsForm?.setDisabled(true);
+    let started = false;
+    try { started = await onStartOptimize(); } catch (_) { started = false; }
+    if (!overlay.isConnected) return;
+    if (!started) {
+      settingsForm?.setDisabled(false);
+      syncStartButton();
+      return;
+    }
+    awaitingStart = false;
+    showStarted();
+    analysisTab?.click();
+  });
+  const onStreamEnded = (e) => {
+    if (e.detail?.reviewNodeId !== node?.dataset?.nodeId || !overlay.isConnected) return;
+    setTimeout(syncStartButton, 0);  // after the canvas has cleared its running state
+  };
+  document.addEventListener('workflow:review-stream-ended', onStreamEnded);
 
   document.body.style.overflow = 'hidden';
   setupReviewRightTabs(overlay);  // the tabs work before any result too (Model settings while it runs)

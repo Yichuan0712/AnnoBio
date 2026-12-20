@@ -9562,12 +9562,8 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .credential-mapping-nodes { display: block; font-weight: 400; font-size: 12px; color: var(--text-muted); }
 .modal-overlay--credential-mapping .modal-footer-actions { gap: 8px; }
 
-/* Optimize window → Model settings tab: the settings form until it starts, then what it ran with (read-only). */
+/* Optimize window → Model settings tab: the settings form, greyed out once it has started. */
 .review-detail-model-note { margin: 4px 0 12px; }
-.review-detail-model-settings { display: grid; grid-template-columns: minmax(0, 55%) minmax(0, 1fr); gap: 8px 16px; align-items: baseline; }
-.review-detail-model-settings__value { overflow-wrap: anywhere; }
-.review-detail-model-settings__value { font-size: 13px; color: var(--text); }
-.review-detail-model-settings[hidden] { display: none; }
 .review-detail-model-form { max-width: 620px; }
 .review-detail-tab-panel[data-panel="model"] { overflow-y: auto; }
 /* Its Optimize button: bottom right of the left column, as the Generate window's Run. */
