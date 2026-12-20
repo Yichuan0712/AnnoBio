@@ -228,19 +228,23 @@ Python, concurrency, Agent, External agent, NCBI, debug and the defaults for new
 | M4 import | f0c7d07 | Opening/importing a project whose credentials are missing: one window per missing credential by model name, a same-name local credential preselected; "Choose later" leaves the nodes without a model. |
 | M5 Settings page | 44043e7 | Default models and per-model Generate/Optimize values removed from the page (kept in the file for migration); "Defaults for new nodes" (Generate Max tokens, Max retries; Optimize method, Max tokens, failed-row limit, method params) with "Changing these does not affect existing nodes". |
 | M6 Agent | 1f4d89a | `add_run` / `update` take `model`, `run_max_tokens`, `run_max_retries`, `run_params`; `add_score` / `update` take `optimize {...}`; filled as the window fills a new node, without a window; the apply result's `nodeSettings` and the tool descriptions make the Agent state the values it wrote or changed. Run/Optimize/verify jobs use only node values. |
+| Node windows: Generate | 1eadabb | No settings popup for new nodes. The Prompt window's Create Generate makes the Generate (Settings defaults; the sole tested model, else none), prefills it and opens its Generate window, on Model settings while no model is set. Toolbar Create Generate does the same; other ways of adding one only prefill it. |
+| Node windows: Optimize | 1d67d87 | Optimize settings live on the Optimize node (`reviewCredentialId`, `reviewModel`, `reviewMethodId`, `reviewSettings`). Optimize prompt creates an Optimize that has not started (bound to the current evaluation, prefilled from Settings → Optimize) and opens its window; the Model settings tab is the editable form with an Optimize button; Optimize starts it with the node's settings, then the tab is read-only and Issue analysis opens. The Evaluate holds no Optimize settings (old values stay, unused). Backend: API-saved states prefill unstarted Optimize nodes; the migration writes only Generates. Import mapping covers Optimize nodes still to start or resume. |
+| Node windows: Agent | ad4fc80 | `run_nodes` `review` with `score` creates an Optimize with the job's `model` (required unless one model is tested), `method` and `settings` saved on it and starts it; `review` with `review` starts an unstarted one with its own settings; `update` `optimize {...}` only on an unstarted Optimize (a started one is refused). `add_score` / `update` on an Evaluate no longer take `optimize`. The card and result list model, method and limits. |
+| Cleanup, layout | 567d055, 11abb90 | Unreachable code removed (settings popup, `openNodeSettingsDialog`, `copiedSettings`, `runReviewFromScore`, the add-prompt-review event). The Optimize button sits at the bottom right of the left column (the Generate window's Run row) and shows only on the Model settings tab of an unstarted Optimize. |
 
 **Where each control is:**
-- Generate window → left column, "Settings" (below the column mapping).
-- Evaluate window → results footer, "Optimize prompt": its Optimize settings window opens first (model, method, limits; Start Optimize / Cancel; Start Optimize is off until a model is chosen). There is no separate "Optimize settings" button.
-- Generate window: left column has two tabs, Inputs (Prompt input, Data input, column mapping) and Model settings (opens by itself while the model is missing or something needs fixing).
-- Optimize window: a read-only Model settings tab (model, method, limits this Optimize ran with) before Issue analysis / Suggested changes. Create Generate (Prompt window) has no model picker; there is no "Copy settings from".
-- The settings window → opens by itself for a new Generate / Evaluate.
-- Settings → Generate: Max tokens, Max retries (fill in new Generates) and Concurrency (one value for every model). Settings → Optimize: the values that fill in new Evaluates. No headings, no model picker (e0adb77 follow-up).
+- Prompt window → Create Generate: creates the Generate and opens its window (no popup, no model picker).
+- Generate window: left column has two tabs, Inputs (Prompt input, Data input, column mapping) and Model settings (opens by itself while the model is missing or something needs fixing); Run at the bottom right.
+- Evaluate window → results footer, "Optimize prompt": creates an Optimize node (not started) and opens its window. The Evaluate window has no Optimize settings.
+- Optimize window → Model settings tab: before it starts, the editable form (model, method, Max tokens, the method's limits) and the Optimize button at the bottom right of the left column (off until a model is chosen, tooltip "Choose a model first"; shown only on this tab). After it starts: the read-only list of what it ran with. An unstarted Optimize stays on the canvas and reopens editable.
+- Run plan / pipeline runs do not run Optimize nodes (unchanged).
+- Settings → Generate: Max tokens, Max retries (fill in new Generates) and Concurrency (one value for every model). Settings → Optimize: the values that fill in new Optimize nodes. No headings, no model picker (e0adb77 follow-up).
 - Project open/import → "Choose models for this project".
 
 **Browser acceptance** (own servers on 9331–9334, a fake OpenAI-compatible endpoint on 9399 recording
 request bodies only, outbound HTTPS blocked by a dead proxy; all stopped afterwards):
-1. New Generate from a Prompt → settings window → gpt-4o-mini prefilled with Max tokens 4000 (the Settings
+1. (M1–M7) New Generate from a Prompt → settings window → gpt-4o-mini prefilled with Max tokens 4000 (the Settings
    default), temperature 0, seed 42; Top P 0.9 added → Run. Request: `max_tokens 4000, temperature 0,
    seed 42, top_p 0.9`. Exported `.yc` (no keys inside) → imported into a second data directory with a
    different credential id → mapping window preselected the local gpt-4o-mini → Run again: the request body
@@ -248,6 +252,14 @@ request bodies only, outbound HTTPS blocked by a dead proxy; all stopped afterwa
 2. An old project (no `nodeSettingsVersion`) with old Settings (default model, shared retries 1, per-model
    Max tokens 6000 and temperature 0.3) → the notice listed "model gpt-4o-mini, Max tokens 6000, Max
    retries 1, generation parameters temperature 0.3", and those values were written into the node.
+3. (Node windows) Prompt window → Create Generate → the Generate window opened on Model settings ("Choose a
+   model first", Max tokens 4000 from Settings); choosing gpt-4o-mini added temperature 0 and seed 42.
+   Evaluate (run on Generate results) → Optimize prompt → the Optimize window opened on an editable Model
+   settings tab (method GEPA from Settings, model empty, Optimize off with "Choose a model first"). Closed and
+   reopened: still editable. Chose gpt-4o-mini, method APE, APE rounds 3 → Optimize: the
+   `/api/review/analyze` body carried that credential, `review_method: ape`, `ape_rounds: 3`; the tab became
+   read-only and Issue analysis opened. The Optimize button sat at the bottom right and hid on the other tabs
+   and after the start.
 
 **Compatibility:** a run no longer reads Max tokens, retries, generation parameters or the default model
 from Settings; a node without a model is refused. API clients saving an unmarked `canvas_state` run with
@@ -260,7 +272,8 @@ the built-in values (8192, 2, no parameters) until the project is opened in the 
 - `app/src/agent/tools/agentTools.js`: field `enum` / `enum_from_input`, and `run_params` on
   `add_run` / `update`; node settings fields and `optimize` (section 5).
 - `backend/agent/guides/prompt-design.md`, `prompt-optimization.md`, `export-and-share.md`: settings on
-  the nodes, defaults for new nodes, the mapping window and the migration (section 5).
+  the nodes, defaults for new nodes, the mapping window and the migration (section 5); the node windows
+  and Optimize settings on the Optimize node (`prompt-optimization.md` "Optimize methods").
 
 ## Tests run
 
@@ -273,7 +286,7 @@ python -m unittest backend.test_<every module>
 
 - Before (8ab21c0): 371 tests, 1 failure.
 - After sections 1–4: 420 tests, 1 failure.
-- After section 5: 433 tests, 1 failure.
+- After section 5: 433 tests, 1 failure (also after the node windows).
 
 The one failure is the same in both runs and was left as it is:
 `test_pipeline_runner.test_llm_resume_only_retries_failed_rows`.
@@ -285,7 +298,8 @@ node --test tests/*.test.mjs
 ```
 
 After sections 1–4: 596 tests: 594 passed, 0 failed, 2 skipped. After section 5: 613 tests: 611 passed,
-0 failed, 2 skipped.
+0 failed, 2 skipped. After the node windows: 612 tests: 610 passed, 0 failed, 2 skipped (the
+settings-popup and copy tests went with that code; new tests cover Optimize settings on the node).
 
 Running `node --test tests/` without the file glob fails before any test runs, because the `xlsx`
 package is missing from this worktree. That is the same at the base commit.
