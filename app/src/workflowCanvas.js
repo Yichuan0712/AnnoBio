@@ -81,6 +81,7 @@ import { pipelineStepNodeIds, showPipelineOverviewModal } from './pipelineOvervi
 import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, sameJson } from './pipelineRouteState.js';
 import { outputFieldLimits } from './runInputBuilder.js';
 import { addUsage, cleanUsage, readUsage } from './runUsage.js';
+import { applyNodeSettings, migrationNoticeText } from './nodeSettingsMigration.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
 import { mountBackendLogPanel } from './backendLogPanel.js';
@@ -4996,6 +4997,9 @@ export function buildWorkflowCanvas(root, options = {}) {
   // Each Pipeline's chosen route and the route of its last run (pipelineRouteState.js), saved with the project.
   let pipelineRoutes = {};
   let pipelineLastRuns = {};
+  // 1: Generate / Score settings live on the nodes (NODE_SETTINGS_DESIGN_CN.md); null: an older project,
+  // migrated once right after it opens (migrateNodeSettings).
+  let nodeSettingsVersion = 1;
   let historySession = null;
   let historyAnalysisKeys = new Map();
   let historyRevision = 0;
@@ -5098,6 +5102,7 @@ export function buildWorkflowCanvas(root, options = {}) {
           runCredentialId: (node.dataset.runCredentialId || '').trim() || undefined,
           runInputToColumn: node.dataset.runInputToColumn || undefined,
           runSettings: runSettingsOverrides(node),
+          runModel: (node.dataset.runModel || '').trim() || undefined,
           runResults,
           runOutputFields: node.dataset.runOutputFields || undefined,
           runCompleted: node.dataset.runCompleted || undefined,
@@ -5159,6 +5164,7 @@ export function buildWorkflowCanvas(root, options = {}) {
           reviewCredentialId,
           reviewMethod,
           reviewSettings: reviewSettingsOverrides(node),
+          reviewModel: (node.dataset.reviewModel || '').trim() || undefined,
         };
         if ((node.dataset.nodeOrigin || '').trim()) out.nodeOrigin = node.dataset.nodeOrigin.trim();
         if (node.dataset.scoreOutputBracketCollapsed === '1') out.scoreOutputBracketCollapsed = true;
@@ -5224,6 +5230,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     return {
       version: CANVAS_VERSION, ...(canvasHistoryVersion === 1 ? { historyVersion: 1 } : {}), ...(pipelineOwner ? { pipelineOwner } : {}),
       zoomLevel, nodes, connections: connections.slice(),
+      ...(nodeSettingsVersion === 1 ? { nodeSettingsVersion: 1 } : {}),
       ...(Object.keys(pipelineNames).length ? { pipelineNames: { ...pipelineNames } } : {}),
       ...(Object.keys(pipelineRoutes).length ? { pipelineRoutes: structuredClone(pipelineRoutes) } : {}),
       ...(Object.keys(pipelineLastRuns).length ? { pipelineLastRuns: structuredClone(pipelineLastRuns) } : {}),
@@ -5240,6 +5247,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     pipelineNames = normalizePipelineNames(state.pipelineNames);
     pipelineRoutes = normalizePipelineRoutes(state.pipelineRoutes);
     pipelineLastRuns = normalizePipelineLastRuns(state.pipelineLastRuns);
+    nodeSettingsVersion = state.nodeSettingsVersion === 1 || !list.some((n) => n?.type === 'run' || n?.type === 'score') ? 1 : null;
     pipelineOwner = state.pipelineOwner?.id ? { at: String(state.pipelineOwner.at || ''), id: String(state.pipelineOwner.id) } : null;
     zoomLevel = normalizeZoomLevel(state.zoomLevel);
     applyZoom();
@@ -5319,6 +5327,7 @@ export function buildWorkflowCanvas(root, options = {}) {
         if (n.runInputToColumn) runNode.dataset.runInputToColumn = n.runInputToColumn;
         if (n.runSettings && typeof n.runSettings === 'object') runNode.dataset.runSettings = JSON.stringify(n.runSettings);
         if (n.runCompleted) runNode.dataset.runCompleted = n.runCompleted;
+        if (n.runModel && typeof n.runModel === 'string') runNode.dataset.runModel = n.runModel;
         if (readUsage(n.runUsage)) runNode.dataset.runUsage = JSON.stringify(readUsage(n.runUsage));
         if (n.historyRecordId) runNode.dataset.historyRecordId = n.historyRecordId;
         if (n.historySelectionSignature) runNode.dataset.historySelectionSignature = n.historySelectionSignature;
@@ -5389,6 +5398,7 @@ export function buildWorkflowCanvas(root, options = {}) {
           scoreNode.dataset.reviewMethod = n.reviewMethod;
         }
         if (n.reviewSettings && typeof n.reviewSettings === 'object') scoreNode.dataset.reviewSettings = JSON.stringify(n.reviewSettings);
+        if (n.reviewModel && typeof n.reviewModel === 'string') scoreNode.dataset.reviewModel = n.reviewModel;
         if (n.scoreOutputBracketCollapsed === true) scoreNode.dataset.scoreOutputBracketCollapsed = '1';
         if (n.scoreGtBracketCollapsed === true) scoreNode.dataset.scoreGtBracketCollapsed = '1';
         if (n.scoreTableRulesColumnFilter === true) scoreNode.dataset.scoreTableRulesColumnFilter = '1';
@@ -5505,6 +5515,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     getCanvasState();
     root.querySelector('.pipeline-overview-overlay')?.refreshPipelineOverview?.();
     scheduleProcessOutputSync();
+    if (nodeSettingsVersion !== 1) void migrateNodeSettings();
   }
 
   function setOnCanvasChange(fn) {
@@ -6373,6 +6384,37 @@ export function buildWorkflowCanvas(root, options = {}) {
     pipelineRoutes = { ...pipelineRoutes, [nameKey]: entry };
     document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
   }
+  /**
+   * An older project (no nodeSettingsVersion): its Generate and Score nodes get the Settings values they
+   * used to read, where they have none (backend node_settings.migrate_state), and a notice lists them once.
+   */
+  async function migrateNodeSettings() {
+    if (nodeSettingsVersion === 1) return;
+    const revision = historyRevision;
+    try {
+      const [response, credentials] = await Promise.all([
+        fetch(`${BACKEND_API_BASE}/api/node-settings/migrate`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: getCanvasState() }),
+        }),
+        fetch(`${BACKEND_API_BASE}/api/credentials`).then((res) => (res.ok ? res.json() : [])).catch(() => []),
+      ]);
+      if (!response.ok || revision !== historyRevision || nodeSettingsVersion === 1) return;
+      const { state, written } = await response.json();
+      const modelOf = new Map((Array.isArray(credentials) ? credentials : []).map((c) => [c.id, c.model || c.llm || c.id]));
+      for (const node of state?.nodes || []) {
+        if (node.type === 'run' && node.runCredentialId && !node.runModel && modelOf.has(node.runCredentialId)) node.runModel = modelOf.get(node.runCredentialId);
+        if (node.type === 'score' && node.reviewCredentialId && !node.reviewModel && modelOf.has(node.reviewCredentialId)) node.reviewModel = modelOf.get(node.reviewCredentialId);
+        applyNodeSettings(getNodeById(node.nodeId), node);
+      }
+      nodeSettingsVersion = 1;
+      document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+      const text = migrationNoticeText(written, (id) => modelOf.get(id) || id);
+      if (text) showAlert(text, { title: 'Settings moved into the nodes' });
+    } catch (error) {
+      console.warn('Could not move Settings into the nodes:', error);
+    }
+  }
+
   function renamePipeline(nameKey, name) {
     const trimmed = String(name || '').trim();
     if (!trimmed) throw new Error('Enter a Pipeline name.');

@@ -9516,3 +9516,6 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 /* Generate window: token usage of the results shown (runUsage.js). */
 .run-detail-usage { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-detail-usage[hidden] { display: none; }
+
+/* Multi-line alert messages (e.g. the node-settings migration notice). */
+.modal-body--alert .alert-modal-message { white-space: pre-line; }
