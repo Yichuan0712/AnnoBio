@@ -149,15 +149,13 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
         const field = { key: `param:${spec.name}`, label: paramLabel(spec).replace(/ \(.*\)$/, ''), type: spec.type === 'choice' ? 'choice' : spec.type, min: spec.min, max: spec.max, choices: spec.choices, placeholder: 'Not sent' };
         return `<div class="defaults-field" title="${escapeHtml(spec.help || '')}">${fieldControl(field, params[spec.name], `${uid}-p-${spec.name}`)}<p class="node-settings-error" data-error-for="param:${spec.name}" hidden></p></div>`;
       }).join('');
-      paramsHtml = `<div class="node-settings-params">
-          <p class="node-settings-subtitle">Generation parameters</p>
-          ${!state.credentialId ? '<p class="settings-run-params__hint">Choose a model first: the parameters it takes are listed then.</p>'
-            : !credential ? '<p class="settings-run-params__hint">Choose a credential to see the parameters its model takes.</p>'
-              : specs.length ? '<p class="settings-run-params__hint">An empty field is not sent: the provider decides.</p>'
-                : '<p class="settings-run-params__hint">This model lists no generation parameters it takes.</p>'}
+      // The parameters appear once a model on this computer is chosen; no heading (the window is the Generate's settings).
+      if (credential && (paramFields || unsupported.length)) {
+        paramsHtml = `<div class="node-settings-params">
           ${unsupported.map((name) => `<p class="run-detail-param-unsupported" data-unsupported="${escapeHtml(name)}"><span>${escapeHtml(name)} = ${escapeHtml(String(params[name]))}: this model does not take it, so a run would be refused.</span><button type="button" class="btn btn-secondary btn-sm node-settings-remove">Remove</button></p>`).join('')}
-          ${paramFields ? `<div class="defaults-row">${paramFields}</div>` : ''}
+          ${paramFields ? `<div class="defaults-row">${paramFields}</div><p class="settings-run-params__hint">An empty field is not sent: the provider decides.</p>` : ''}
         </div>`;
+      }
     }
     const methodHtml = kind === 'score' ? `<div class="defaults-field defaults-field--full">
         <label class="dataset-meta-label" for="${uid}-method">Method</label>

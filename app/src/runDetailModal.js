@@ -185,7 +185,6 @@ export function openRunDetailModal({
               <div class="run-detail-mapping-wrap" id="run-detail-inputs-list"></div>
             </div>
             <div class="run-detail-params-section settings-run-params" id="run-detail-params-section">
-              <p class="node-settings-subtitle node-settings-heading">Settings</p>
               <div class="run-detail-settings-form"></div>
             </div>
           </div>
