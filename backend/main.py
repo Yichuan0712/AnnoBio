@@ -902,6 +902,16 @@ def get_pipeline_run_results(run_id: str, project_id: str, logical_id: str | Non
         raise _pipeline_http_error(exc) from exc
 
 
+@app.get("/api/pipeline/runs/{run_id}/calls")
+def get_pipeline_run_calls(run_id: str, project_id: str, job_id: str | None = None, include_requests: bool = True):
+    """Each Generate job's model calls per input row and attempt: model, token usage and (include_requests)
+    the request as sent, without credentials; with job and run usage totals."""
+    try:
+        return _get_pipeline_runner().calls(project_id, run_id, job_id, include_requests=include_requests)
+    except Exception as exc:
+        raise _pipeline_http_error(exc) from exc
+
+
 @app.get("/api/debug/backend-info")
 def debug_backend_info():
     """Debug: confirm this is the current repo version."""

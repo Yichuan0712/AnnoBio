@@ -171,6 +171,10 @@ class PipelineRunnerUsageTest(unittest.TestCase):
             self.assertEqual(calls["usage"]["total_tokens"], 30)
             prompts = sorted(row["calls"][0]["request"]["messages"][0]["content"] for row in calls["jobs"][0]["rows"])
             self.assertEqual(prompts, ["Read a", "Read b"])
+            with mock.patch.object(main, "_get_pipeline_runner", return_value=runner):
+                self.assertEqual(main.get_pipeline_run_calls(started["run_id"], "proj")["usage"], calls["usage"])
+                with self.assertRaises(main.HTTPException):
+                    main.get_pipeline_run_calls(started["run_id"], "proj", job_id="llm:nope")
             light = runner.calls("proj", started["run_id"], include_requests=False)
             self.assertNotIn("request", light["jobs"][0]["rows"][0]["calls"][0])
             self.assertNotIn("SECRET", json.dumps(calls))
