@@ -17,6 +17,7 @@ import { deriveOutputFields } from './runResultsExport.js';
 import { ensureRunNodeModel } from './nodeSettings.js';
 import { attachRunHistoryPicker } from './runHistoryPicker.js';
 import { executionIdleLabel } from './executionResumeState.js';
+import { nodeRunParams, renderNodeRunParams, withNodeRunParams } from './nodeRunParams.js';
 
 const API_BASE = BACKEND_API_BASE;
 const MAX_CELL_CHARS = 40;
@@ -183,6 +184,7 @@ export function openRunDetailModal({
               <span class="dataset-meta-label run-detail-section-label">Map input columns to prompt inputs</span>
               <div class="run-detail-mapping-wrap" id="run-detail-inputs-list"></div>
             </div>
+            <div class="run-detail-params-section settings-run-params" id="run-detail-params-section" hidden></div>
           </div>
           <div class="prompt-form-error prompt-modal-error run-detail-form-error" id="run-detail-form-error" role="alert" aria-live="polite" hidden></div>
           <div class="dataset-meta-field run-detail-model-actions-field">
@@ -206,6 +208,9 @@ export function openRunDetailModal({
 
   const formErrorEl = overlay.querySelector('#run-detail-form-error');
   const inputsListEl = overlay.querySelector('#run-detail-inputs-list');
+  const paramsSectionEl = overlay.querySelector('#run-detail-params-section');
+  /** The fields a lock (running, held, or results without History) disables: the mapping and the parameters. */
+  const lockableFields = () => [...inputsListEl.querySelectorAll('select, input'), ...paramsSectionEl.querySelectorAll('select, input, button')];
   /** Closes this window and shows `nodeId` on the canvas, where its connections can be changed. */
   const reveal = (sourceNodeId) => {
     closeModal();
@@ -277,12 +282,12 @@ export function openRunDetailModal({
     runBtn.textContent = 'Stop';
     runBtn.classList.remove('btn-primary');
     runBtn.classList.add('btn-secondary', 'btn-danger');
-    inputsListEl.querySelectorAll('select, input').forEach((el) => { el.disabled = true; });
+    lockableFields().forEach((el) => { el.disabled = true; });
     overlay.querySelector('.run-detail-main')?.classList.add('run-detail-main--locked');
   }
 
   function applyUnlock() {
-    inputsListEl.querySelectorAll('select, input').forEach((el) => { el.disabled = false; });
+    lockableFields().forEach((el) => { el.disabled = false; });
     overlay.querySelector('.run-detail-main')?.classList.remove('run-detail-main--locked');
   }
 
@@ -300,7 +305,7 @@ export function openRunDetailModal({
     runBtn.title = held ? 'This step is part of a run in progress. Stop that run to change or run it on its own.' : '';
     if (!held) return false;
     runBtn.disabled = true;
-    inputsListEl.querySelectorAll('select, input').forEach((el) => { el.disabled = true; });
+    lockableFields().forEach((el) => { el.disabled = true; });
     overlay.querySelector('.run-detail-main')?.classList.add('run-detail-main--locked');
     return true;
   }
@@ -319,7 +324,7 @@ export function openRunDetailModal({
       runBtn.classList.add('btn-secondary');
       if (historyMode) applyUnlock();
       else {
-        inputsListEl.querySelectorAll('select, input').forEach((el) => { el.disabled = true; });
+        lockableFields().forEach((el) => { el.disabled = true; });
         overlay.querySelector('.run-detail-main')?.classList.add('run-detail-main--locked');
       }
       return;
@@ -331,7 +336,7 @@ export function openRunDetailModal({
     const { results } = getNodeResults();
     const isResumeState = results.length > 0 || node?.dataset?.runResumable === '1';
     if (isResumeState && !historyMode) {
-      inputsListEl.querySelectorAll('select, input').forEach((el) => { el.disabled = true; });
+      lockableFields().forEach((el) => { el.disabled = true; });
       overlay.querySelector('.run-detail-main')?.classList.add('run-detail-main--locked');
     } else {
       applyUnlock();
@@ -754,6 +759,7 @@ export function openRunDetailModal({
     document.removeEventListener('workflow:run-results-updated', onRunResultsUpdated);
     document.removeEventListener('workflow:history-resolved', onHistoryResolved);
     document.removeEventListener('workflow:run-task-locks-changed', onTaskLocksChanged);
+    document.removeEventListener('workflow:canvas-changed', onCanvasChanged);
     overlay.remove();
     document.body.style.overflow = '';
   }
@@ -783,11 +789,55 @@ export function openRunDetailModal({
     isDisabled: isRunning,
   });
 
+  /*
+   * Generation parameters (nodeRunParams.js): fields for those the node's model takes, saved on the node as
+   * runSettings.run_params; blank keeps the model's value from Settings → Generate, shown as placeholder.
+   */
+  let paramsShownFor = null;
+  let paramsOpen = Object.keys(nodeRunParams(node?.dataset?.runSettings)).length > 0;
+  let paramsRequest = 0;
+  async function showRunParams() {
+    const credentialId = (node?.dataset?.runCredentialId || '').trim();
+    if (credentialId === paramsShownFor) return;
+    paramsShownFor = credentialId;
+    const request = ++paramsRequest;
+    const [specs, settings] = credentialId
+      ? await Promise.all([
+        fetch(`${API_BASE}/api/credentials/${encodeURIComponent(credentialId)}/run-params`)
+          .then((res) => (res.ok ? res.json() : { params: [] })).then((data) => (Array.isArray(data?.params) ? data.params : [])).catch(() => []),
+        fetch(`${API_BASE}/api/settings`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
+      ])
+      : [[], null];
+    if (request !== paramsRequest || !overlay.isConnected) return;
+    const values = nodeRunParams(node?.dataset?.runSettings);
+    if (!credentialId || (!specs.length && !Object.keys(values).length)) {
+      paramsSectionEl.hidden = true;
+      paramsSectionEl.innerHTML = '';
+      return;
+    }
+    renderNodeRunParams(paramsSectionEl, {
+      specs, values, modelValues: settings?.model_settings?.[credentialId]?.run_params || {}, open: paramsOpen,
+      onToggle(open) { paramsOpen = open; },
+      onChange(next) {
+        const runSettings = withNodeRunParams(node.dataset.runSettings, next);
+        if (runSettings) node.dataset.runSettings = JSON.stringify(runSettings);
+        else delete node.dataset.runSettings;
+        document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+      },
+    });
+    paramsSectionEl.hidden = false;
+    refreshButton();
+  }
+  // The model can change while the window is open (the Agent, or the Prompt window before the first run).
+  const onCanvasChanged = () => { if (overlay.isConnected) void showRunParams(); };
+  document.addEventListener('workflow:canvas-changed', onCanvasChanged);
+
   (async () => {
     if (!node) return;
     await ensureRunNodeModel(node);
     selectedCredentialId = (node.dataset.runCredentialId || '').trim();
     refreshButton();
+    await showRunParams();
   })();
 
 

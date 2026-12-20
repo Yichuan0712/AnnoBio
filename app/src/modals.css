@@ -9465,3 +9465,25 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 /* Pipeline card: when a step of it last ran, and whether the chosen route differs (pipelineRouteState.js). */
 .pipeline-overview-last-run { font-size: 11px; color: var(--text-muted); margin: -4px 0 8px; }
 .pipeline-overview-last-run.is-different strong { color: var(--warning, #b7791f); font-weight: 600; }
+
+/* Generate window: this Generate's own generation parameters (nodeRunParams.js), styled as Settings → Generate's. */
+.run-detail-params-section[hidden] { display: none; }
+.run-detail-param-unsupported {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--diff-removed-text);
+}
+.run-detail-main--locked .run-detail-params-section input,
+.run-detail-main--locked .run-detail-params-section select { opacity: 0.7; }
+.run-detail-params-section .defaults-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  row-gap: 0.75rem;
+  column-gap: 1rem;
+  align-items: end;
+}
+.run-detail-params-section .defaults-field { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.run-detail-params-section .dataset-meta-input { width: 100%; box-sizing: border-box; min-width: 0; }
