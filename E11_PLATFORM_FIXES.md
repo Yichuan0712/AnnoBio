@@ -10,12 +10,13 @@ listed in "Compatibility notes" at the end.
 | 2. Allowed values on output fields | b414ca5, c9be6e3 (app and Agent) |
 | 3. Token usage and exact requests | 2b13d52, 0435011 |
 | 4. Run route in the project | 556b366 |
+| 5. Settings on the nodes (NODE_SETTINGS_DESIGN_CN.md) | f632ac6, e057ffc, fdd1f22, f0c7d07, 44043e7, 1f4d89a |
 
 ## 1. Per-node generation parameters
 
 A Generate node can set `run_params` in `settings_overrides` (the node's `runSettings.run_params`).
-Each key is merged over the model's own `run_params` from Settings, and the node's value wins. This holds
-in every run path:
+(Superseded by section 5: a run now sends only the node's own `run_params`, with nothing merged from
+Settings.) This holds in every run path:
 
 - `/api/run`
 - engine task hooks (review, verify)
@@ -57,8 +58,8 @@ POST /api/run
   assertion that it is rejected was replaced.
 - `app/tests/agentNodeSettings.test.mjs`
 
-**Limitation:** the canvas has no editor control for `run_params`. It is set through the Agent, the API
-or the saved node.
+**Limitation (resolved in section 5):** the canvas had no editor control for `run_params`; the
+Generate window's Settings now shows it.
 
 ## 2. Allowed values on output fields
 
@@ -213,12 +214,51 @@ Old projects and old `.yc` files have none of these keys. The endpoint then retu
   were only syntax-checked and unit-tested.
 - Desktop project bundles carry the keys inside the canvas state. `lastPipelineRun` is web-only.
 
+## 5. Settings on the nodes
+
+Design: `NODE_SETTINGS_DESIGN_CN.md` (author's decisions of 2026-12-19). Settings that change results live
+on the node, are saved in the project and exported, and a run reads only them; Settings keeps credentials,
+Python, concurrency, Agent, External agent, NCBI, debug and the defaults for new nodes.
+
+| Milestone | Commit | What |
+|---|---|---|
+| M1 backend | f632ac6 | `node_settings.py`: runs read only the node (built-in values for what it leaves out; no Settings Max tokens, retries, params or default model; concurrency stays global). A Pipeline Generate without a model fails with `MISSING_MODEL`. Effective settings stored in each run (`effective_settings`). `POST /api/node-settings/prefill`, `POST /api/node-settings/migrate`; projects saved through the API with `nodeSettingsVersion: 1` are prefilled server-side. |
+| M2 migration | e057ffc | A project saved before this is migrated once when opened: then-current Settings values (shared and per-model, default models) are written into nodes lacking them, with a one-time notice; undo or not saving keeps the file unchanged. |
+| M3 UI | fdd1f22 | One settings form (`nodeSettingsForm.js`): model, Max tokens, Max retries, the generation parameters the model takes (blank = not sent); Optimize: model, method, Max tokens, limits, method params. Inline in the Generate window (always shown; "Choose a model first", "credential not on this computer"); a settings window opens for a new Generate, a Prompt first connected to a Generate, a new Evaluate and Optimize without a model (never for Agent-made nodes); Evaluate window "Optimize settings"; "Copy settings from" another node. Run plan lists each Generate's model, Max tokens and parameters. |
+| M4 import | f0c7d07 | Opening/importing a project whose credentials are missing: one window per missing credential by model name, a same-name local credential preselected; "Choose later" leaves the nodes without a model. |
+| M5 Settings page | 44043e7 | Default models and per-model Generate/Optimize values removed from the page (kept in the file for migration); "Defaults for new nodes" (Generate Max tokens, Max retries; Optimize method, Max tokens, failed-row limit, method params) with "Changing these does not affect existing nodes". |
+| M6 Agent | 1f4d89a | `add_run` / `update` take `model`, `run_max_tokens`, `run_max_retries`, `run_params`; `add_score` / `update` take `optimize {...}`; filled as the window fills a new node, without a window; the apply result's `nodeSettings` and the tool descriptions make the Agent state the values it wrote or changed. Run/Optimize/verify jobs use only node values. |
+
+**Where each control is:**
+- Generate window → left column, "Settings" (below the column mapping).
+- Evaluate window → results footer, "Optimize settings" (and the window that opens on Optimize prompt without a model).
+- The settings window → opens by itself for a new Generate / Evaluate.
+- Settings → Generate / Optimize → "Defaults for new nodes"; Settings → Generate → "Concurrency".
+- Project open/import → "Choose models for this project".
+
+**Browser acceptance** (own servers on 9331–9334, a fake OpenAI-compatible endpoint on 9399 recording
+request bodies only, outbound HTTPS blocked by a dead proxy; all stopped afterwards):
+1. New Generate from a Prompt → settings window → gpt-4o-mini prefilled with Max tokens 4000 (the Settings
+   default), temperature 0, seed 42; Top P 0.9 added → Run. Request: `max_tokens 4000, temperature 0,
+   seed 42, top_p 0.9`. Exported `.yc` (no keys inside) → imported into a second data directory with a
+   different credential id → mapping window preselected the local gpt-4o-mini → Run again: the request body
+   was identical (messages and schema included).
+2. An old project (no `nodeSettingsVersion`) with old Settings (default model, shared retries 1, per-model
+   Max tokens 6000 and temperature 0.3) → the notice listed "model gpt-4o-mini, Max tokens 6000, Max
+   retries 1, generation parameters temperature 0.3", and those values were written into the node.
+
+**Compatibility:** a run no longer reads Max tokens, retries, generation parameters or the default model
+from Settings; a node without a model is refused. API clients saving an unmarked `canvas_state` run with
+the built-in values (8192, 2, no parameters) until the project is opened in the app once.
+
 ## Docs
 
 - `backend/agent/guides/prompt-design.md`: allowed values, `run_params`, usage and requests.
 - `backend/agent/guides/export-and-share.md`: the route in the project file and `run-route`.
 - `app/src/agent/tools/agentTools.js`: field `enum` / `enum_from_input`, and `run_params` on
-  `add_run` / `update`.
+  `add_run` / `update`; node settings fields and `optimize` (section 5).
+- `backend/agent/guides/prompt-design.md`, `prompt-optimization.md`, `export-and-share.md`: settings on
+  the nodes, defaults for new nodes, the mapping window and the migration (section 5).
 
 ## Tests run
 
@@ -230,7 +270,8 @@ python -m unittest backend.test_<every module>
 ```
 
 - Before (8ab21c0): 371 tests, 1 failure.
-- After: 420 tests, 1 failure.
+- After sections 1–4: 420 tests, 1 failure.
+- After section 5: 433 tests, 1 failure.
 
 The one failure is the same in both runs and was left as it is:
 `test_pipeline_runner.test_llm_resume_only_retries_failed_rows`.
@@ -241,12 +282,14 @@ App, run from `app`:
 node --test tests/*.test.mjs
 ```
 
-596 tests: 594 passed, 0 failed, 2 skipped.
+After sections 1–4: 596 tests: 594 passed, 0 failed, 2 skipped. After section 5: 613 tests: 611 passed,
+0 failed, 2 skipped.
 
 Running `node --test tests/` without the file glob fails before any test runs, because the `xlsx`
 package is missing from this worktree. That is the same at the base commit.
 
-No live server was started and no paid model calls were made: all tests use fakes.
+No paid model calls were made: tests use fakes, and the section 5 browser checks used a local fake
+endpoint on the scratch servers described above.
 
 ## Compatibility notes
 

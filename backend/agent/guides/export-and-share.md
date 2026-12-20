@@ -65,5 +65,12 @@ run's id and time); a project run through `POST /api/pipeline/runs` also keeps t
 (`lastPipelineRun`). Each Pipeline card shows "Last run: <time> · <id>" and says "differs from last run"
 when the chosen route uses steps the last run did not. `GET /api/projects/<id>/run-route` returns these
 routes and a `suggested` `{route, input_dataset_ids}` to pass to `POST /api/pipeline/runs` with the
-project's state. An exported Python project's Generate modules carry the node's `run_params` in
-`MODEL_CONFIG["params"]` and its allowed values in `OUTPUT_SCHEMA`.
+project's state. An exported Python project's Generate modules carry the node's model, Max tokens,
+retries and `run_params` in `MODEL_CONFIG` and its allowed values in `OUTPUT_SCHEMA`; nothing is read from
+global Settings.
+
+A project keeps each node's credential id and model name, never keys. Opened or imported on a computer
+without that credential, the app asks which local credential to use for each missing one (one with the
+same model name is preselected); the nodes' settings stay as they are, and "Choose later" leaves those
+nodes without a model until one is chosen. A project saved before settings lived on the nodes takes its
+then-current Settings values into its nodes the first time it is opened, with a one-time notice.

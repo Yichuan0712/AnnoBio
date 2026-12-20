@@ -52,11 +52,14 @@ recall and F1 as the table. Compare versions from those numbers rather than esti
 
 ## Optimize methods
 
-An Optimize uses the model picked beside **Optimize prompt** in the Evaluate window (it becomes that
-Evaluate's Optimize model), or else the default Optimize model from Settings → Optimize; a resumed
-Optimize keeps the model it started with.
+Each Evaluate keeps its own **Optimize settings** (its Optimize settings window; `optimize` on `add_score` /
+`update`): the model, the method, Max tokens, the failed-input limit and the method's parameters, saved on
+the node (`reviewCredentialId` with `reviewModel`, `reviewMethod`, `reviewSettings`). An Optimize uses only
+them; a new Evaluate is filled from Settings' defaults for new nodes. There is no default Optimize model: a
+`review` job's `model` becomes the Evaluate's Optimize model, and without one the Evaluate's own is used. A
+resumed Optimize keeps the model it started with. Tell the user the settings you set or changed.
 
-Optimize nodes use the review method set in Settings → Optimize:
+The methods:
 - AnnoBio Optimizer (the default): diagnoses failed inputs using the Evaluate's matching rules, then proposes
   whole-prompt rewrites and, when "Enable few-shot optimization" is on, a worked-examples edit. "Exploration
   intensity" sets how many failed inputs it diagnoses and how many rewrites it proposes (low 4 and 1, medium 8

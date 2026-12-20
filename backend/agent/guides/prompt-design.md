@@ -66,18 +66,28 @@ connection, so earlier Generate nodes and Evaluate nodes stay comparable. Optimi
 ## Generate nodes
 
 A Generate needs: the Prompt, one input (a Dataset or another step's output), and a mapping from every
-input variable to a column. Its model is picked beside **Create Generate** in the Prompt window, from
-the models whose Test passed in Settings → Credentials; without a pick it takes the default Generate
-model from Settings → Generate when it first runs. A Generate keeps the model it started with, so to
-compare models add one Generate per model.
+input variable to a column, and its **own settings**: a model (from the models whose Test passed in
+Settings → Credentials), Max tokens, Max retries on error and the generation parameters it sends. They are
+saved on the node (`runCredentialId` with `runModel`, the model name; `runSettings` {`run_max_tokens`,
+`run_max_retries`, `run_params`}) and in the project, and a run reads only them: nothing comes from
+Settings, so a project runs the same on any computer. There is no default model; a Generate without one is
+refused when it runs. A Generate keeps the model it started with, so to compare models add one Generate per
+model.
 
-A Generate may set its own **generation parameters** (`run_params` on `add_run` / `update`; stored as the
-node's `runSettings.run_params`; `settings_overrides.run_params` in API requests): `temperature`, `seed`,
-`top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repetition_penalty`,
-`reasoning_effort`. They are merged over the model's own values from Settings, the node's value winning,
-so `{"temperature": 0, "seed": 1}` makes replays comparable without changing Settings. A parameter the
-model is known not to take is refused when the run starts (custom endpoints: sent as given; one the
-provider rejects is left out).
+A new Generate is filled in as its settings window fills it: Max tokens and Max retries from Settings'
+**defaults for new nodes** (Max tokens lowered to the model's output limit, with a note), and `temperature`
+0 and `seed` 42 when the model takes them. When you add one (`add_run`), pass `model` and any of
+`run_max_tokens`, `run_max_retries`, `run_params`; what you leave out is filled the same way, without a
+window. The apply result's `nodeSettings` lists what each node got: tell the user the model and values you
+wrote. Change them with `update` whenever the user asks (and say what changed); the user can also change
+them in the Generate window's Settings.
+
+Generation parameters (`run_params`): `temperature`, `seed`, `top_p`, `top_k`, `min_p`,
+`presence_penalty`, `frequency_penalty`, `repetition_penalty`, `reasoning_effort`. Only those given are
+sent; one left out is not sent and the provider decides. A parameter the model is known not to take is
+refused when you set it and when the run starts (custom endpoints: sent as given; one the provider rejects
+is left out). `settings_overrides` in `/api/run` and `/api/pipeline/runs` requests applies to that one
+request only (a trial run); the app does not use it.
 
 Each Generate call's token usage is recorded: the Run result lists `row_usage` (per input row: calls,
 prompt/completion/total tokens, cached tokens when reported, model id) and `usage` (the total), and the
