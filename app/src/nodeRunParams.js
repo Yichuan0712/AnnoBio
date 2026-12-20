@@ -60,7 +60,8 @@ export function renderNodeRunParams(container, { specs, values, modelValues = {}
     const id = `run-detail-param-${spec.name}`;
     const own = values?.[spec.name] ?? '';
     const inherited = modelValues?.[spec.name];
-    const placeholder = inherited != null ? `Model's setting: ${inherited}` : "Model's setting";
+    // Short enough for the narrow settings column: the model's value from Settings, else "Default".
+    const placeholder = inherited != null ? `${inherited} (model)` : 'Default';
     const control = spec.type === 'choice'
       ? `<select id="${id}" class="credentials-select dataset-meta-input" data-param="${escapeHtml(spec.name)}">
           <option value="">${escapeHtml(placeholder)}</option>
@@ -82,7 +83,7 @@ export function renderNodeRunParams(container, { specs, values, modelValues = {}
     ? `<p class="settings-run-params__hint">This model lists no generation parameters it takes${unsupported.length ? '' : ', so it uses its own'}.</p>` : '';
   container.innerHTML = `<details class="settings-run-params__details"${open ? ' open' : ''}>
       <summary class="settings-run-params__summary">Generation parameters <span class="settings-run-params__count"></span></summary>
-      ${(specs || []).length ? `<p class="settings-run-params__hint">For this Generate only. Leave a field empty to use the model's setting (Settings → Generate).</p>` : ''}
+      ${(specs || []).length ? `<p class="settings-run-params__hint">For this Generate only. An empty field uses the model's setting from Settings → Generate.</p>` : ''}
       ${empty}${unsupportedHtml}
       ${fieldHtml ? `<div class="defaults-row">${fieldHtml}</div>` : ''}
     </details>`;
