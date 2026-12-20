@@ -82,7 +82,7 @@ import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, s
 import { outputFieldLimits } from './runInputBuilder.js';
 import { addUsage, cleanUsage, readUsage } from './runUsage.js';
 import { applyNodeSettings, migrationNoticeText } from './nodeSettingsMigration.js';
-import { openNodeSettings, setNodeSettingsContext } from './nodeSettingsBinding.js';
+import { openNodeSettings, prefillNode, setNodeSettingsContext } from './nodeSettingsBinding.js';
 import { applyCredentialUpdates, mappedNodeUpdates, missingCredentials, openCredentialMappingDialog } from './nodeCredentialMapping.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
@@ -3245,7 +3245,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     loadEvaluationRecord,
     resolveRunCredentialId,
     resolveReviewCredentialId,
-    askNodeSettings: (node) => askNodeSettings(node),
+    prefillNewNode: (node) => prefillNewNode(node),
     runReviewStart,
     DATASET_BORDER_COLORS,
     normalizeDatasetColorIndex,
@@ -3337,7 +3337,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     reconcileRunHistory,
     resolveRunCredentialId,
     resolveReviewCredentialId,
-    askNodeSettings: (node) => askNodeSettings(node),
+    prefillNewNode: (node) => prefillNewNode(node),
     pendingReviewNodeIds,
     pendingReviews,
     registerPendingReview,
@@ -4747,11 +4747,9 @@ export function buildWorkflowCanvas(root, options = {}) {
       updateEdges();
     }
     updateContentSize();
-    if (runNode) runNode.dataset.settingsAsked = '1';
     document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
-    if (open) runNode?.click();
-    if (runNode) runNode.dataset.settingsAsked = '';
-    void askNodeSettings(runNode);
+    // Prefilled, then (toolbar Create Generate) its window opens; on its Model settings tab while no model is set.
+    void prefillNewNode(runNode).then(() => { if (open) runNode?.click(); });
     return runNode;
   }
 
@@ -4815,7 +4813,6 @@ export function buildWorkflowCanvas(root, options = {}) {
     }
     updateContentSize();
     document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
-    void askNodeSettings(scoreNode);  // its Optimize settings
   });
 
   document.addEventListener('workflow:add-prompt-review-node', (e) => {
@@ -5003,34 +5000,14 @@ export function buildWorkflowCanvas(root, options = {}) {
     emitChanged: () => document.dispatchEvent(new CustomEvent('workflow:canvas-changed')),
   });
   /*
-   * The settings window opens by itself for a Generate the user adds, and for one the user first
-   * connects a Prompt to while it has no settings yet (NODE_SETTINGS_DESIGN_CN.md §5.1); never for a
-   * node the Agent made (it writes the settings itself).
+   * A Generate the user adds gets Settings → Generate's defaults (and temperature 0 / seed 42 once its model
+   * takes them) without a window: its model is chosen in its own window (NODE_SETTINGS_DESIGN_CN.md §5.1).
+   * A node the Agent made is left alone (it writes the settings itself).
    */
-  let settingsWindowOpen = false;
-  async function askNodeSettings(node) {
-    if (!node || settingsWindowOpen || node.dataset.nodeOrigin === 'agent') return;
-    settingsWindowOpen = true;
-    node.dataset.settingsAsked = '1';
-    try {
-      await openNodeSettings(node, { prefill: true, onClose: () => { settingsWindowOpen = false; } });
-    } catch (error) {
-      settingsWindowOpen = false;
-      console.warn('Could not open the node settings:', error);
-    }
+  async function prefillNewNode(node) {
+    if (!node || node.dataset.nodeOrigin === 'agent' || node.dataset.runSettings) return;
+    try { await prefillNode(node); } catch (error) { console.warn('Could not prefill the node settings:', error); }
   }
-  // Generates with a Prompt connected when the project loaded or last changed: only a new connection asks.
-  let knownPromptRuns = new Set();
-  const promptRunIds = () => new Set(connections.filter((c) => c.type === EDGE_TYPE_PROMPT_TO_RUN).map((c) => c.toId));
-  document.addEventListener('workflow:canvas-changed', () => {
-    const promptRuns = promptRunIds();
-    const added = [...promptRuns].filter((id) => !knownPromptRuns.has(id));
-    knownPromptRuns = promptRuns;
-    if (nodeSettingsVersion !== 1 || settingsWindowOpen) return;
-    const pending = added.map((id) => getNodeById(id)).find((node) => node?.classList.contains('workflow-node--run')
-      && !node.dataset.runSettings && node.dataset.settingsAsked !== '1' && node.dataset.nodeOrigin !== 'agent');
-    if (pending) void askNodeSettings(pending);
-  });
 
   function getCanvasState() {
     const nodeEls = Array.from(nodesLayer.querySelectorAll('.workflow-node'));

@@ -95,7 +95,7 @@ export function createWorkflowNodeFactories(deps = {}) {
     runScoreNode,
     resolveRunCredentialId,
     resolveReviewCredentialId,
-    askNodeSettings = () => {},
+    prefillNewNode = async () => {},
     runReviewStart,
     DATASET_BORDER_COLORS,
     normalizeDatasetColorIndex,
@@ -297,21 +297,23 @@ export function createWorkflowNodeFactories(deps = {}) {
     const locked = !!(await isContentLocked?.(node.dataset.nodeId));
     openPromptDetailModal({
       name: node.dataset.promptName || '', text: node.dataset.promptText || '', node, locked,
-      onRunPrompt: (credentialId) => {
+      onRunPrompt: async (credentialId) => {
         const runNode = createRunNode({
           left: (parseFloat(node.style.left) || 0) + (node.offsetWidth || 280) + NEW_NODE_OFFSET,
           top: parseFloat(node.style.top) || 0, title: 'Generate',
         });
-        // The only tested model, if there is just one; the settings window opens to choose or confirm it.
-        if (runNode && credentialId) runNode.dataset.runCredentialId = credentialId;
-        if (runNode) runNode.dataset.settingsAsked = '1';
-        if (runNode?.dataset?.nodeId) {
+        if (!runNode) return;
+        // The only tested model, if there is just one; otherwise no model, and the Generate window opens on
+        // its Model settings tab to choose one (runDetailModal.js, needsAttention).
+        if (credentialId) runNode.dataset.runCredentialId = credentialId;
+        if (runNode.dataset.nodeId) {
           getConnectionsList().push({ fromId: node.dataset.nodeId, toId: runNode.dataset.nodeId, type: 'prompt-to-run' });
           updateEdges();
         }
         updateContentSize();
+        await prefillNewNode(runNode);  // Settings → Generate defaults (+ temperature 0 / seed 42 when its model takes them)
         emitCanvasChanged();
-        if (runNode) { runNode.dataset.settingsAsked = ''; void askNodeSettings(runNode); }
+        runNode.click();
       },
     });
   }

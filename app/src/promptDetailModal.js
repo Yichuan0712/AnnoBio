@@ -438,8 +438,7 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
 
   const sectionsBtnRun = overlay.querySelector('.prompt-detail-sections-btn-run');
   if (sectionsBtnRun && onRunPrompt) {
-    // The new Generate's settings window opens and asks for its model; with one tested model on this
-    // computer, that model is chosen already.
+    // Creates the Generate and opens its window; with one tested model on this computer, that model is set.
     sectionsBtnRun.addEventListener('click', async () => {
       sectionsBtnRun.disabled = true;
       const credentialId = await soleTestedModel();
