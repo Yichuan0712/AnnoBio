@@ -128,7 +128,7 @@ function modelOptions(credentials, selectedId) {
  * settings" with no model) and an arrow (the Generate window; the summary shows on hover), open by itself while the model is missing or something needs fixing.
  * Returns {refresh, setDisabled}.
  */
-export function mountNodeSettingsForm(container, { kind = 'run', get, save, others = [], methods = [], modelLocked = false, collapsible = false }) {
+export function mountNodeSettingsForm(container, { kind = 'run', get, save, others = [], methods = [], modelLocked = false, collapsible = false, onRender = null }) {
   container.classList.add('node-settings-form');
   let credentials = [];
   let specs = [];
@@ -186,8 +186,8 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
       ${paramsHtml}
       ${notes.map((note) => `<p class="node-settings-note">${escapeHtml(note)}</p>`).join('')}
       `;
+    const needsAttention = Boolean(status) || /run-detail-param-unsupported/.test(paramsHtml) || notes.length > 0;
     if (collapsible) {
-      const needsAttention = Boolean(status) || /run-detail-param-unsupported/.test(paramsHtml) || notes.length > 0;
       const open = userOpen ?? needsAttention;
       const summary = kind === 'run' ? foldedRunSummary(credential ? (credential.model || credential.llm) : state.model, state.settings) : '';
       container.innerHTML = `
@@ -198,6 +198,7 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
     }
     bind();
     if (disabled) setDisabled(true);
+    onRender?.({ needsAttention });
   }
 
   function readAll() {

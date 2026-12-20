@@ -167,7 +167,12 @@ export function openRunDetailModal({
         <div class="run-detail-main">
           <p class="run-detail-main-label">Generate settings</p>
           <p class="run-detail-waiting-banner" role="status" hidden></p>
+          <div class="review-detail-view-switch run-detail-tabs" role="tablist" aria-label="Generate settings view">
+            <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab review-detail-tab--active" role="tab" aria-selected="true" data-tab="inputs">Inputs</button>
+            <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab" role="tab" aria-selected="false" data-tab="model">Model settings</button>
+          </div>
           <div class="dataset-meta-wrap run-detail-meta-wrap">
+            <div class="run-detail-tab-panel run-detail-tab-panel--inputs" role="tabpanel" data-panel="inputs">
             <div class="modal-input-group">
               <div class="modal-input-list">
                 <div class="modal-input-row">
@@ -184,7 +189,8 @@ export function openRunDetailModal({
               <span class="dataset-meta-label run-detail-section-label">Map input columns to prompt inputs</span>
               <div class="run-detail-mapping-wrap" id="run-detail-inputs-list"></div>
             </div>
-            <div class="run-detail-params-section settings-run-params" id="run-detail-params-section">
+            </div>
+            <div class="run-detail-params-section run-detail-tab-panel" id="run-detail-params-section" role="tabpanel" data-panel="model" hidden>
               <div class="run-detail-settings-form"></div>
             </div>
           </div>
@@ -808,12 +814,28 @@ export function openRunDetailModal({
    */
   let settingsForm = null;
   let formModelFixed = null;
+  // Inputs / Model settings tabs: Inputs first, unless the model is missing or something needs fixing
+  // (then Model settings), until the user picks a tab.
+  let tabChosenByUser = false;
+  function showTab(name) {
+    overlay.querySelectorAll('.run-detail-tabs .review-detail-tab').forEach((btn) => {
+      const on = btn.dataset.tab === name;
+      btn.classList.toggle('review-detail-tab--active', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    overlay.querySelectorAll('.run-detail-tab-panel').forEach((panel) => { panel.hidden = panel.dataset.panel !== name; });
+  }
+  overlay.querySelectorAll('.run-detail-tabs .review-detail-tab').forEach((btn) => btn.addEventListener('click', () => {
+    tabChosenByUser = true;
+    showTab(btn.dataset.tab);
+  }));
+  const onFormRender = ({ needsAttention }) => { if (needsAttention && !tabChosenByUser) showTab('model'); };
   async function showSettingsForm() {
     if (!node) return;
     const fixed = modelIsFixed(node);
     if (settingsForm && fixed === formModelFixed) { await settingsForm.refresh(); refreshButton(); return; }
     formModelFixed = fixed;
-    settingsForm = await mountNodeSettings(paramsSectionEl.querySelector('.run-detail-settings-form'), node, { modelLocked: fixed });
+    settingsForm = await mountNodeSettings(paramsSectionEl.querySelector('.run-detail-settings-form'), node, { modelLocked: fixed, onRender: onFormRender });
     refreshButton();
   }
   // The model or settings can change while the window is open (the Agent, the settings window).
@@ -861,8 +883,9 @@ export function openRunDetailModal({
     const emptyInput = selectedInput()?.table?.rows?.length === 0;
     selectedCredentialId = (node?.dataset?.runCredentialId || '').trim();
     if (!selectedCredentialId && !emptyInput) {
-      formErrorEl.textContent = 'Choose a model for this Generate first, in Settings above.';
+      formErrorEl.textContent = 'Choose a model for this Generate first, in Model settings.';
       formErrorEl.hidden = false;
+      showTab('model');
       paramsSectionEl.querySelector('.node-settings-model')?.focus();
       return;
     }

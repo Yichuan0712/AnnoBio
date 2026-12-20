@@ -30,6 +30,7 @@ import {
   parseNumericSuggestionId,
 } from './reviewSuggestionIds.js';
 import { BACKEND_API_BASE } from './backendConfig.js';
+import { REVIEW_FIELDS, parseObject } from './nodeSettingsDefaults.js';
 import { evaluateScoreOutputGt } from './scoreOutputGtMatcher.js';
 
 const API_BASE = BACKEND_API_BASE;
@@ -1939,39 +1940,7 @@ function buildReviewResultUI(overlay, options) {
     persistReviewProgressToNode(100);
   }
 
-  function setupRightTabs() {
-    const tabBar = overlay.querySelector('.review-detail-right-tabs');
-    if (!tabBar) return;
-    const tabs = tabBar.querySelectorAll('.review-detail-tab[data-tab]');
-    const panels = overlay.querySelectorAll('.review-detail-tab-panel[data-panel]');
-    if (!tabs.length || !panels.length) return;
-
-    function activate(name) {
-      const n = name === 'analysis' || name === 'suggestions' ? name : 'analysis';
-      tabs.forEach((btn) => {
-        const on = btn.dataset.tab === n;
-        btn.classList.toggle('review-detail-tab--active', on);
-        btn.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      panels.forEach((p) => {
-        p.classList.toggle('review-detail-tab-panel--active', p.dataset.panel === n);
-      });
-      overlay.dataset.reviewRightTab = n;
-    }
-
-    const stored = overlay.dataset.reviewRightTab;
-    let initial = stored === 'analysis' || stored === 'suggestions' ? stored : null;
-    if (!initial) {
-      initial = 'analysis';
-    }
-    activate(initial);
-
-    if (tabBar.dataset.reviewTabsWired === '1') return;
-    tabBar.dataset.reviewTabsWired = '1';
-    tabs.forEach((btn) => {
-      btn.addEventListener('click', () => activate(btn.dataset.tab));
-    });
-  }
+  const setupRightTabs = () => setupReviewRightTabs(overlay);
 
   setupRightTabs();
 
@@ -2046,6 +2015,65 @@ function buildReviewResultUI(overlay, options) {
 }
 
 /** Review node modal: show saved result (prompt + suggestions) or empty state. */
+/** Model settings / Issue analysis / Suggested changes tabs; wired once per window. */
+function setupReviewRightTabs(overlay) {
+  const tabBar = overlay.querySelector('.review-detail-right-tabs');
+  if (!tabBar) return;
+  const tabs = tabBar.querySelectorAll('.review-detail-tab[data-tab]');
+  const panels = overlay.querySelectorAll('.review-detail-tab-panel[data-panel]');
+  if (!tabs.length || !panels.length) return;
+
+  function activate(name) {
+    const n = name === 'analysis' || name === 'suggestions' || name === 'model' ? name : 'analysis';
+    tabs.forEach((btn) => {
+      const on = btn.dataset.tab === n;
+      btn.classList.toggle('review-detail-tab--active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    panels.forEach((p) => {
+      p.classList.toggle('review-detail-tab-panel--active', p.dataset.panel === n);
+    });
+    overlay.dataset.reviewRightTab = n;
+  }
+
+  const stored = overlay.dataset.reviewRightTab;
+  let initial = stored === 'analysis' || stored === 'suggestions' ? stored : null;
+  if (!initial) {
+    initial = 'analysis';
+  }
+  activate(initial);
+
+  if (tabBar.dataset.reviewTabsWired === '1') return;
+  tabBar.dataset.reviewTabsWired = '1';
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => activate(btn.dataset.tab));
+  });
+}
+
+/** Optimize window → Model settings tab: the model, method and limits this Optimize ran with, read from its node. */
+async function showRunModelSettings(overlay, node) {
+  const host = overlay.querySelector('#review-detail-model-settings');
+  if (!host) return;
+  const fetchJson = (path, fallback) => fetch(`${BACKEND_API_BASE}${path}`).then((res) => (res.ok ? res.json() : fallback)).catch(() => fallback);
+  const [credentials, methodsData] = await Promise.all([fetchJson('/api/credentials', []), fetchJson('/api/review/methods', null)]);
+  const data = node?.dataset || {};
+  const credentialId = String(data.reviewCredentialId || '').trim();
+  const credential = (Array.isArray(credentials) ? credentials : []).find((c) => c.id === credentialId);
+  const model = credential ? (credential.model || credential.llm || credential.id)
+    : (String(data.reviewModel || '').trim() || (credentialId ? 'A model not on this computer' : 'Not recorded'));
+  const methodId = String(data.reviewMethodId || data.reviewMethod || '').trim();
+  const method = (methodsData?.methods || []).find((m) => m.id === methodId);
+  const settings = parseObject(data.reviewSettings);
+  const rows = [['Model', model], ['Method', method?.label || methodId || 'Not recorded']];
+  REVIEW_FIELDS.forEach((field) => {
+    if (settings[field.key] == null || settings[field.key] === '') return;
+    const value = field.type === 'bool' ? (settings[field.key] ? 'On' : 'Off') : String(settings[field.key]);
+    rows.push([field.label, value]);
+  });
+  host.innerHTML = rows.map(([label, value]) => `<span class="dataset-meta-label">${escapeHtml(label)}</span><span class="review-detail-model-settings__value">${escapeHtml(value)}</span>`).join('');
+}
+
+
 export function openReviewDetailModal({ node, getPayload, getReviewResult, updateReviewResult, onExportNewPrompt, getApplyBlockReason, onResumeReview, getIsReviewStreaming }) {
    const saved = getReviewResult ? getReviewResult() : null;
   const reviewName = (node?.querySelector?.('.workflow-node__title')?.textContent?.trim()) || 'Optimize';
@@ -2069,6 +2097,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
           <h3 class="review-detail-preview-title review-detail-output-title">Findings</h3>
           <div class="review-detail-output-toolbar">
             <div class="review-detail-view-switch review-detail-right-tabs" role="tablist" aria-label="Switch findings view">
+              <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab" role="tab" aria-selected="false" aria-controls="review-detail-panel-model" id="review-detail-tab-model" data-tab="model">Model settings</button>
               <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab review-detail-tab--active" role="tab" aria-selected="true" aria-controls="review-detail-panel-analysis" id="review-detail-tab-analysis" data-tab="analysis">Issue analysis</button>
               <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab" role="tab" aria-selected="false" aria-controls="review-detail-panel-suggestions" id="review-detail-tab-suggestions" data-tab="suggestions">Suggested changes</button>
             </div>
@@ -2076,6 +2105,10 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
           </div>
           <div class="review-detail-preview-content">
             <div class="review-detail-tab-panels">
+              <div class="review-detail-tab-panel" id="review-detail-panel-model" role="tabpanel" aria-labelledby="review-detail-tab-model" data-panel="model">
+                <p class="settings-tab-intro review-detail-model-note">What this Optimize ran with (read-only). To change the next Optimize, click Optimize prompt in the Evaluate window.</p>
+                <div class="review-detail-model-settings" id="review-detail-model-settings"></div>
+              </div>
               <div class="review-detail-tab-panel review-detail-tab-panel--active" id="review-detail-panel-analysis" role="tabpanel" aria-labelledby="review-detail-tab-analysis" data-panel="analysis">
                 <div class="review-detail-row-diagnostics" id="review-detail-row-diagnostics"></div>
                 <div class="review-detail-analysis-footer" id="review-detail-analysis-footer"></div>
@@ -2227,6 +2260,8 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
   }
 
   document.body.style.overflow = 'hidden';
+  void showRunModelSettings(overlay, node);
+  setupReviewRightTabs(overlay);  // the tabs work before any result too (Model settings while it runs)
   document.body.appendChild(overlay);
 }
 

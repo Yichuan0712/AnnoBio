@@ -79,9 +79,9 @@ export async function prefillNode(node) {
 }
 
 /** The inline form (Generate window). */
-export async function mountNodeSettings(container, node, { modelLocked = modelIsFixed(node), collapsible = true } = {}) {
+export async function mountNodeSettings(container, node, { modelLocked = modelIsFixed(node), collapsible = false, onRender = null } = {}) {
   const b = binding(node);
-  return mountNodeSettingsForm(container, { kind: b.kind, get: b.get, save: b.save, others: b.others(), methods: b.kind === 'score' ? await reviewMethods() : [], modelLocked, collapsible });
+  return mountNodeSettingsForm(container, { kind: b.kind, get: b.get, save: b.save, others: b.others(), methods: b.kind === 'score' ? await reviewMethods() : [], modelLocked, collapsible, onRender });
 }
 
 /** The settings window for a node; `prefill` first fills what it is missing. */

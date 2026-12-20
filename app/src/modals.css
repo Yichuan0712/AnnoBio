@@ -9523,6 +9523,11 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 /* Node settings (nodeSettingsForm.js): inline in the Generate window and in the settings window. */
 .node-settings-form { display: flex; flex-direction: column; gap: 10px; }
 .node-settings-body { display: flex; flex-direction: column; gap: 10px; }
+/* Generate window: Inputs / Model settings tabs (the same tab buttons as Settings and Optimize). */
+.run-detail-tabs { flex: 0 0 auto; margin: 2px 0 10px; }
+.run-detail-tab-panel { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.run-detail-tab-panel--inputs { flex: 1; }
+.run-detail-tab-panel[hidden] { display: none; }
 .node-settings-body[hidden] { display: none; }
 /* "Model settings ▸": a heading like "Map input columns to prompt inputs", with an arrow to fold. */
 .node-settings-fold {
@@ -9531,8 +9536,6 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 }
 .node-settings-fold:hover { color: var(--text); }
 .node-settings-fold__chevron { font-size: 10px; }
-/* No divider above it in the Generate window (it is one section among the others there). */
-.run-detail-params-section.settings-run-params { border-top: none; padding-top: 0; margin-top: 0.75rem; }
 .node-settings-form .defaults-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -9559,3 +9562,8 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .credential-mapping-row .dataset-meta-input { width: 100%; box-sizing: border-box; }
 .credential-mapping-nodes { display: block; font-weight: 400; font-size: 12px; color: var(--text-muted); }
 .modal-overlay--credential-mapping .modal-footer-actions { gap: 8px; }
+
+/* Optimize window → Model settings tab: what this Optimize ran with (read-only). */
+.review-detail-model-note { margin: 4px 0 12px; }
+.review-detail-model-settings { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; align-items: baseline; }
+.review-detail-model-settings__value { font-size: 13px; color: var(--text); }
