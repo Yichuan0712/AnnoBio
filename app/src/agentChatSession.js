@@ -1533,6 +1533,9 @@ export function mountAgentChatSession({
   }
   updateComposerState();
   initializeCredential();
+  // Settings saved (or a credential added or removed): read the Agent model again.
+  const handleSettingsSaved = () => { void initializeCredential(); };
+  document.addEventListener('annobio:settings-saved', handleSettingsSaved);
 
   return {
     setConversation,
@@ -1544,6 +1547,7 @@ export function mountAgentChatSession({
       inputEl.removeEventListener('keydown', handleKeyDown);
       sendButtonEl.removeEventListener('click', handleSendClick);
       document.removeEventListener('pointerdown', handleOutsidePointerDown);
+      document.removeEventListener('annobio:settings-saved', handleSettingsSaved);
       attachButtonEl?.removeEventListener('click', handleAttachClick);
       dropZoneEl?.removeEventListener('dragover', handleDragOver);
       dropZoneEl?.removeEventListener('dragleave', handleDragLeave);

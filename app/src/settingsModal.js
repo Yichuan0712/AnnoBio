@@ -1316,6 +1316,7 @@ export function openSettingsModal() {
         renderAgentModelStatus();
         modelFieldBindings.forEach((binding) => binding.load());
         void loadAgentHints();
+        document.dispatchEvent(new CustomEvent('annobio:settings-saved'));
       },
     });
     const liteLlmAdd = isDesktop ? wireCredentialsAddForm(addRoot, credRoot) : null;
@@ -1422,6 +1423,8 @@ export function openSettingsModal() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.detail || res.statusText || 'Save failed');
       }
+      // Open Agent chats pick up a newly chosen Agent model without a restart (agentChatSession.js).
+      document.dispatchEvent(new CustomEvent('annobio:settings-saved'));
       return true;
     } catch (e) {
       showAlert(e.message || 'Failed to save settings.', { title: 'Error' });
