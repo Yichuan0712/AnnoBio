@@ -76,7 +76,8 @@ import { openAgentWindowModal } from './agentWindowModal.js';
 import { detectPipelines } from './pipelineDetection.js';
 import { normalizePipelineNames } from './pipelineNames.js';
 import { buildSelectedRoute } from './pipelineRouteSelection.js';
-import { showPipelineOverviewModal } from './pipelineOverviewModal.js';
+import { pipelineStepNodeIds, showPipelineOverviewModal } from './pipelineOverviewModal.js';
+import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, sameJson } from './pipelineRouteState.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
 import { mountBackendLogPanel } from './backendLogPanel.js';
@@ -4983,6 +4984,9 @@ export function buildWorkflowCanvas(root, options = {}) {
   /** Desktop: which file owns this project's Pipeline runs (currentProject.js pipelineOwnerFor); saved, never edited. */
   let pipelineOwner = null;
   let pipelineNames = {};
+  // Each Pipeline's chosen route and the route of its last run (pipelineRouteState.js), saved with the project.
+  let pipelineRoutes = {};
+  let pipelineLastRuns = {};
   let historySession = null;
   let historyAnalysisKeys = new Map();
   let historyRevision = 0;
@@ -5211,6 +5215,8 @@ export function buildWorkflowCanvas(root, options = {}) {
       version: CANVAS_VERSION, ...(canvasHistoryVersion === 1 ? { historyVersion: 1 } : {}), ...(pipelineOwner ? { pipelineOwner } : {}),
       zoomLevel, nodes, connections: connections.slice(),
       ...(Object.keys(pipelineNames).length ? { pipelineNames: { ...pipelineNames } } : {}),
+      ...(Object.keys(pipelineRoutes).length ? { pipelineRoutes: structuredClone(pipelineRoutes) } : {}),
+      ...(Object.keys(pipelineLastRuns).length ? { pipelineLastRuns: structuredClone(pipelineLastRuns) } : {}),
     };
   }
 
@@ -5222,6 +5228,8 @@ export function buildWorkflowCanvas(root, options = {}) {
     historyRevision += 1;
     canvasHistoryVersion = state.historyVersion === 1 ? 1 : null;
     pipelineNames = normalizePipelineNames(state.pipelineNames);
+    pipelineRoutes = normalizePipelineRoutes(state.pipelineRoutes);
+    pipelineLastRuns = normalizePipelineLastRuns(state.pipelineLastRuns);
     pipelineOwner = state.pipelineOwner?.id ? { at: String(state.pipelineOwner.at || ''), id: String(state.pipelineOwner.id) } : null;
     zoomLevel = normalizeZoomLevel(state.zoomLevel);
     applyZoom();
@@ -6195,6 +6203,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     let record = newExecutionRecord(planRunTo(getCanvasState(), nodeId, context, planOptions), {
       id: globalThis.crypto.randomUUID(), now: Date.now(), source,
     });
+    rememberLastRunRoute(nodeId, record, context);
     const controller = new AbortController();
     if (signal?.aborted) controller.abort();
     else signal?.addEventListener('abort', () => controller.abort(), { once: true });
@@ -6329,6 +6338,30 @@ export function buildWorkflowCanvas(root, options = {}) {
       agentToggleIcon.replaceChildren(iconLayoutSidebarRight(panelVisibility.agent));
     }
   }
+  /**
+   * The route of this Run to here (every upstream step, as a resume plan lists them) becomes the last-run
+   * route of each Pipeline that has this step, so the project says which route ran last.
+   */
+  function rememberLastRunRoute(nodeId, record, context) {
+    try {
+      const state = getCanvasState();
+      const { route, input_dataset_ids } = planRoutePayload(state, planRunTo(state, nodeId, context, { mode: 'resume' }));
+      if (!route.length) return;
+      const entry = { route, input_dataset_ids, runId: record.id, at: record.createdAt, targetNodeId: nodeId };
+      const keys = detectPipelines(state).filter(item => item.nameKey && pipelineStepNodeIds(item).has(nodeId)).map(item => item.nameKey);
+      if (!keys.length) return;
+      pipelineLastRuns = { ...pipelineLastRuns, ...Object.fromEntries(keys.map(key => [key, entry])) };
+      document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+      root.querySelector('.pipeline-overview-overlay')?.refreshPipelineOverview?.();
+    } catch (error) {
+      console.warn('Could not record the last-run route:', error);
+    }
+  }
+  function setPipelineRoute(nameKey, entry) {
+    if (!nameKey || sameJson(pipelineRoutes[nameKey], entry)) return;
+    pipelineRoutes = { ...pipelineRoutes, [nameKey]: entry };
+    document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+  }
   function renamePipeline(nameKey, name) {
     const trimmed = String(name || '').trim();
     if (!trimmed) throw new Error('Enter a Pipeline name.');
@@ -6347,6 +6380,8 @@ export function buildWorkflowCanvas(root, options = {}) {
         host: workspacePanels.pipelineHost,
         getCanvasState,
         onRenamePipeline: renamePipeline,
+        getRouteState: () => ({ routes: pipelineRoutes, lastRuns: pipelineLastRuns }),
+        onRouteSelectionChange: setPipelineRoute,
         highlightCanvasNodes: highlightPipelineNodes,
         focusCanvasNodes: focusPipelineNodes,
       });

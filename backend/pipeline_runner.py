@@ -519,6 +519,8 @@ class PipelineRunner:
             "revision": 1,
             "created_at": created, "updated_at": created, "started_at": None, "finished_at": None,
             "spec": deepcopy(spec), "diagnostics": compiled.get("diagnostics") or [],
+            # The route as the request gave it, so the same run can be started again from the project.
+            "route": deepcopy(route), "input_dataset_ids": deepcopy(input_dataset_ids),
             # Keep the frozen node definitions needed to publish results into node History.
             # Input rows are already stored as artifacts and are not duplicated here.
             "history_canvas": {
@@ -958,7 +960,9 @@ class PipelineRunner:
         with self._lock:
             run = self._load_run(project_id, run_id)
             return {"spec": deepcopy(run["spec"]),
-                    "canvas_state": deepcopy(run.get("history_canvas"))}
+                    "canvas_state": deepcopy(run.get("history_canvas")),
+                    "route": deepcopy(run.get("route")),
+                    "input_dataset_ids": deepcopy(run.get("input_dataset_ids"))}
 
     def list_runs(self, project_id: str) -> list[dict]:
         project_dir = self._project_dir(project_id)
@@ -1030,6 +1034,7 @@ class PipelineRunner:
             "artifacts": artifacts, "outputs": list((run.get("spec") or {}).get("outputs") or []),
             "plan": deepcopy(run.get("plan") or {}),
             "diagnostics": deepcopy(run.get("diagnostics") or []),
+            "route": deepcopy(run.get("route")),
             # Token usage of every Generate job's model calls (each job also has usage and row_usage).
             "usage": sum_usage(state["usage"] for state in (run.get("jobs") or []) if isinstance(state.get("usage"), dict)),
         }

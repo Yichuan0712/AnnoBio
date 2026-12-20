@@ -207,6 +207,10 @@ export class ProjectAssets {
       targetState.nodes = targetNodes.concat(sourceNodes);
       targetState.connections = (targetState.connections || []).concat(sourceState.connections || []);
       targetState.pipelineNames = { ...normalizePipelineNames(sourceState.pipelineNames), ...normalizePipelineNames(targetState.pipelineNames) };
+      for (const key of ['pipelineRoutes', 'pipelineLastRuns']) {
+        const merged = { ...(sourceState[key] || {}), ...(targetState[key] || {}) };
+        if (Object.keys(merged).length) targetState[key] = merged;
+      }
 
       // Images are embedded as base64 (assetBlobs), keyed by the sha256 of their bytes — a
       // matching id is guaranteed to already be the same image, so merging is a plain union,

@@ -6,6 +6,9 @@
  *
  * The chosen route is what Export Python Project exports. Running is done with Run to here on a
  * step (docs/design/RUN_TO_HERE_PLAN.md); its runs are listed in the Run tab.
+ *
+ * The picker choices and the route they select are saved with the project (pipelineRouteState.js), and
+ * each card says when a step of it last ran and whether the chosen route differs from that run's.
  */
 import { showAlert } from './alertModal.js';
 import { iconDownload, iconProcess, iconRun } from './icons.js';
@@ -16,6 +19,7 @@ import { layoutPipelineFlow } from './pipelineFlow.js';
 import { exportPythonPipeline } from './pipelineExportClient.js';
 import { buildSelectedRoute, exportRoutePayload, getVisibleRoute } from './pipelineRouteSelection.js';
 import { pipelineDisplayName } from './pipelineNames.js';
+import { routeChoices, routeDiffersFromLastRun, sameJson } from './pipelineRouteState.js';
 
 const STEP_LABELS = { prompt: 'Generate', process: 'Process' };
 
@@ -88,7 +92,7 @@ function getPipelineViewId(pipeline, index) {
 }
 
 /** Generate and Process node ids in a detected pipeline. */
-function pipelineStepNodeIds(pipeline) {
+export function pipelineStepNodeIds(pipeline) {
   const ids = new Set();
   for (const step of pipeline?.steps || []) {
     if (step.kind === 'process') ids.add(step.processNodeId);
@@ -97,7 +101,24 @@ function pipelineStepNodeIds(pipeline) {
   return ids;
 }
 
-function renderPipeline(pipeline, index, selectedByChoiceId, canRename) {
+function formatRunTime(at) {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** "Last run: <time> · <run id>", and whether the chosen route differs from that run's. */
+function renderLastRun(lastRun, route) {
+  if (!lastRun?.runId) return '';
+  const differs = routeDiffersFromLastRun(lastRun.route, exportRoutePayload(route));
+  const title = differs
+    ? 'The route chosen above uses steps the last run did not. Run to here again to run this route.'
+    : 'The route chosen above includes every step of the last run.';
+  return `<div class="pipeline-overview-last-run${differs ? ' is-different' : ''}" title="${escapeAttr(title)}">`
+    + `Last run: ${escapeHtml(formatRunTime(lastRun.at))} · ${escapeHtml(lastRun.runId.slice(0, 8))}`
+    + `${differs ? ' · <strong>differs from last run</strong>' : ''}</div>`;
+}
+
+function renderPipeline(pipeline, index, selectedByChoiceId, canRename, lastRun) {
   const route = buildSelectedRoute(pipeline, selectedByChoiceId);
   const visibleRoute = getVisibleRoute(route);
   const name = pipelineDisplayName(pipeline, index);
@@ -109,6 +130,7 @@ function renderPipeline(pipeline, index, selectedByChoiceId, canRename) {
           <button type="button" class="pipeline-overview-export" data-pipeline-index="${index}" title="${EXPORT_LABEL}" aria-label="${EXPORT_LABEL}">${iconDownload(14).outerHTML}</button>
         </div>
       </div>
+      ${renderLastRun(lastRun, route)}
       ${renderFlow(visibleRoute)}
     </div>
   `;
@@ -136,11 +158,16 @@ export function showPipelineOverviewModal(pipelineSource, options = {}) {
     : () => {};
   let focusCanvasNodes = options.focusCanvasNodes || (() => {});
   let onRenamePipeline = options.onRenamePipeline;
+  // Saved routes: getRouteState() -> {routes, lastRuns} by pipeline nameKey; onRouteSelectionChange(nameKey,
+  // {choices, route}) keeps the choices and their route with the project.
+  let getRouteState = typeof options.getRouteState === 'function' ? options.getRouteState : () => ({});
+  let onRouteSelectionChange = options.onRouteSelectionChange;
   let editingName = null;
   let finishNameEdit = null;
   let deferredRender = false;
   let pipelines = [];
   let pipelineSignature = '';
+  let lastRunSignature = '';
   let refreshFrame = 0;
 
   const overlay = document.createElement('div');
@@ -151,6 +178,29 @@ export function showPipelineOverviewModal(pipelineSource, options = {}) {
   else overlay.setAttribute('aria-labelledby', 'pipeline-overview-title');
 
   const selectedByChoiceId = new Map();
+  const restoredChoiceIds = new Set();
+  /** Saved picker choices fill the choices this panel has not set yet (once per choice). */
+  function restoreSavedChoices() {
+    const routes = getRouteState()?.routes || {};
+    for (const pipeline of pipelines) {
+      for (const [choiceId, value] of Object.entries(routes[pipeline.nameKey]?.choices || {})) {
+        if (restoredChoiceIds.has(choiceId) || selectedByChoiceId.has(choiceId)) continue;
+        restoredChoiceIds.add(choiceId);
+        selectedByChoiceId.set(choiceId, value);
+      }
+    }
+  }
+  /** Keep each pipeline's chosen route with the project when it changed. */
+  function saveRoutes() {
+    if (typeof onRouteSelectionChange !== 'function') return;
+    const routes = getRouteState()?.routes || {};
+    for (const pipeline of pipelines) {
+      if (!pipeline.nameKey) continue;
+      const route = buildSelectedRoute(pipeline, selectedByChoiceId);
+      const entry = { choices: routeChoices(route), route: exportRoutePayload(route) };
+      if (!sameJson(routes[pipeline.nameKey], entry)) onRouteSelectionChange(pipeline.nameKey, entry);
+    }
+  }
   // Agent reads the same picker state as the panel instead of rebuilding a default route.
   overlay.getPipelineSelections = () => (readPipelines?.() || []).map((pipeline, index) => ({
     id: getPipelineViewId(pipeline, index),
@@ -202,7 +252,8 @@ export function showPipelineOverviewModal(pipelineSource, options = {}) {
     const focusChoice = bodyEl.contains(document.activeElement) ? document.activeElement?.dataset.choiceId : null;
     clearCanvasHighlight();
     bodyEl.innerHTML = pipelines.length > 0
-      ? pipelines.map((pipeline, index) => renderPipeline(pipeline, index, selectedByChoiceId, typeof onRenamePipeline === 'function')).join('')
+      ? pipelines.map((pipeline, index) => renderPipeline(pipeline, index, selectedByChoiceId, typeof onRenamePipeline === 'function',
+        (getRouteState()?.lastRuns || {})[pipeline.nameKey])).join('')
       : `<p class="pipeline-overview-empty">${escapeHtml(emptyText)}</p>`;
     for (const card of bodyEl.querySelectorAll('.pipeline-overview-card')) {
       const position = scrollPositions.find(([id]) => id === card.dataset.pipelineId);
@@ -216,10 +267,14 @@ export function showPipelineOverviewModal(pipelineSource, options = {}) {
     if (typeof nextSource === 'function') readPipelines = nextSource;
     const nextPipelines = readPipelines?.() || [];
     const nextSignature = JSON.stringify(nextPipelines);
-    if (nextSignature !== pipelineSignature) {
+    const routeSignature = JSON.stringify(getRouteState()?.lastRuns || {});
+    if (nextSignature !== pipelineSignature || routeSignature !== lastRunSignature) {
       pipelines = nextPipelines;
       pipelineSignature = nextSignature;
+      lastRunSignature = routeSignature;
+      restoreSavedChoices();
       renderBody();
+      saveRoutes();
     }
   }
   function scheduleRefresh() {
@@ -237,6 +292,8 @@ export function showPipelineOverviewModal(pipelineSource, options = {}) {
     }
     if (typeof nextOptions.focusCanvasNodes === 'function') focusCanvasNodes = nextOptions.focusCanvasNodes;
     if (typeof nextOptions.onRenamePipeline === 'function') onRenamePipeline = nextOptions.onRenamePipeline;
+    if (typeof nextOptions.getRouteState === 'function') getRouteState = nextOptions.getRouteState;
+    if (typeof nextOptions.onRouteSelectionChange === 'function') onRouteSelectionChange = nextOptions.onRouteSelectionChange;
   };
   refresh();
 
@@ -245,6 +302,7 @@ export function showPipelineOverviewModal(pipelineSource, options = {}) {
     if (!select) return;
     selectedByChoiceId.set(select.getAttribute('data-choice-id'), select.value);
     renderBody();
+    saveRoutes();
   });
 
   bodyEl.addEventListener('pointerover', (event) => {

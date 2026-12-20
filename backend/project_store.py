@@ -445,6 +445,11 @@ def merge_project(target_id: str, source_id: str):
             **(source_names if isinstance(source_names, dict) else {}),
             **(target_names if isinstance(target_names, dict) else {}),
         }
+        for key in ("pipelineRoutes", "pipelineLastRuns"):
+            merged = {**(source_state.get(key) if isinstance(source_state.get(key), dict) else {}),
+                      **(target_state.get(key) if isinstance(target_state.get(key), dict) else {})}
+            if merged:
+                target_state[key] = merged
 
         target_assets = dict(target_data.get("assets") or {})
         source_assets = source_data.get("assets") or {}
@@ -670,6 +675,67 @@ def save_run_records(project_id: str, body: RunRecordsSave):
     return {"ok": True}
 
 
+# ---------- Run routes ----------
+# The route to run a project again without outside notes (E11_PLATFORM_FIXES.md, gap 4). The canvas state
+# holds, per Pipeline (by its nameKey), the route chosen in the Pipeline panel (pipelineRoutes) and the
+# route of its last Run to here (pipelineLastRuns); project.json also keeps the route of the last
+# POST /api/pipeline/runs for this project (lastPipelineRun). All are in the compiler's route format and
+# travel in the .yc export. Projects without them return empty values.
+
+
+def _route_list(value) -> list:
+    return [item for item in (value if isinstance(value, list) else [])
+            if isinstance(item, dict) and item.get("type") in ("dataset", "process", "prompt")]
+
+
+def run_route_summary(data: dict) -> dict:
+    state = data.get("state") or {}
+    names = state.get("pipelineNames") if isinstance(state.get("pipelineNames"), dict) else {}
+    routes = state.get("pipelineRoutes") if isinstance(state.get("pipelineRoutes"), dict) else {}
+    last_runs = state.get("pipelineLastRuns") if isinstance(state.get("pipelineLastRuns"), dict) else {}
+    pipelines = []
+    for key in sorted(set(routes) | set(last_runs)):
+        saved = routes.get(key) if isinstance(routes.get(key), dict) else {}
+        last = last_runs.get(key) if isinstance(last_runs.get(key), dict) else None
+        pipelines.append({
+            "name_key": key, "name": names.get(key) or None,
+            "route": _route_list(saved.get("route")), "choices": saved.get("choices") or {},
+            "last_run": {**last, "route": _route_list(last.get("route"))} if last else None,
+        })
+    api_run = data.get("lastPipelineRun") if isinstance(data.get("lastPipelineRun"), dict) else None
+    # What to run when the caller has no other information: the newest recorded run, else the only
+    # Pipeline's chosen route.
+    candidates = [(float(p["last_run"].get("at") or 0) / 1000.0, p["last_run"]) for p in pipelines if p["last_run"]]
+    if api_run:
+        candidates.append((float(api_run.get("at") or 0), api_run))
+    suggested = None
+    if candidates:
+        newest = max(candidates, key=lambda item: item[0])[1]
+        suggested = {"route": _route_list(newest.get("route")), "input_dataset_ids": newest.get("input_dataset_ids")}
+    elif len(pipelines) == 1 and pipelines[0]["route"]:
+        suggested = {"route": pipelines[0]["route"], "input_dataset_ids": None}
+    return {"pipelines": pipelines, "last_pipeline_run": api_run, "suggested": suggested}
+
+
+def record_pipeline_run_route(project_id: str, route: list, input_dataset_ids, run_id: str) -> bool:
+    """Remember the route of a Pipeline run started for this web project; False when project_id is not one."""
+    if not _ID_RE.match(project_id or "") or not _project_file(project_id).is_file():
+        return False
+    with _lock:
+        data = _read_project(project_id)
+        data["lastPipelineRun"] = {"route": _route_list(route), "input_dataset_ids": input_dataset_ids,
+                                   "run_id": run_id, "at": time.time()}
+        _atomic_write_json(_project_file(project_id), data)
+    return True
+
+
+@router.get("/{project_id}/run-route")
+def get_run_route(project_id: str):
+    """Each Pipeline's chosen and last-run route, the last API Pipeline run's route, and a suggested route
+    to pass to POST /api/pipeline/runs (route, input_dataset_ids) with this project's state."""
+    return {"project_id": project_id, **run_route_summary(_read_project(project_id))}
+
+
 @router.get("/{project_id}/agent-conversations")
 def get_agent_conversations(project_id: str):
     data = _read_project(project_id)
@@ -832,6 +898,8 @@ def export_yc(project_id: str):
         "agentSession": data.get("agentSession"),
         "runRecords": data.get("runRecords") or [],
         "history": _read_history_bundle(project_id),
+        # The project's canvas state already carries pipelineRoutes / pipelineLastRuns.
+        **({"lastPipelineRun": data["lastPipelineRun"]} if isinstance(data.get("lastPipelineRun"), dict) else {}),
     }
     name = (data.get("meta") or {}).get("name") or "project"
     body = json.dumps(payload, indent=2).encode("utf-8")
@@ -874,6 +942,8 @@ async def import_yc(file: UploadFile = File(...)):
             "agentSession": payload.get("agentSession"),
             "runRecords": payload.get("runRecords") if isinstance(payload.get("runRecords"), list) else [],
         }
+        if isinstance(payload.get("lastPipelineRun"), dict):
+            data["lastPipelineRun"] = payload["lastPipelineRun"]
         _atomic_write_json(_project_file(project_id), data)
         if payload.get("history"):
             _write_history_bundle(project_id, payload["history"])

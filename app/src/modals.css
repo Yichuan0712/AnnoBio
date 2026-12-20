@@ -9462,3 +9462,6 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .node-color-swatch { width: 36px; height: 36px; flex-shrink: 0; border-radius: var(--control-radius); }
 .node-color-field { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 6px; color: var(--text-muted); font-size: 12px; }
 .node-color-hex { box-sizing: border-box; width: 100%; min-width: 0; font-family: ui-monospace, monospace; }
+/* Pipeline card: when a step of it last ran, and whether the chosen route differs (pipelineRouteState.js). */
+.pipeline-overview-last-run { font-size: 11px; color: var(--text-muted); margin: -4px 0 8px; }
+.pipeline-overview-last-run.is-different strong { color: var(--warning, #b7791f); font-weight: 600; }

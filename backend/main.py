@@ -816,8 +816,18 @@ def start_pipeline_run(body: PipelineStartRequest):
         )
     except Exception as exc:
         raise _pipeline_http_error(exc) from exc
+    _remember_pipeline_route(body, result)
     from fastapi.responses import JSONResponse
     return JSONResponse(status_code=202, content=result)
+
+
+def _remember_pipeline_route(body: "PipelineStartRequest", result: dict) -> None:
+    """A run started for a web project keeps its route with the project (GET /api/projects/{id}/run-route)."""
+    try:
+        from project_store import record_pipeline_run_route
+        record_pipeline_run_route(body.project_id, body.route, body.input_dataset_ids, str(result.get("run_id") or ""))
+    except Exception as exc:  # the run itself has started; only the bookkeeping failed
+        _safe_print(f"[Pipeline] could not record the run route: {exc}", file=sys.stderr)
 
 
 @app.get("/api/pipeline/runs")
@@ -842,6 +852,7 @@ def revise_pipeline_run(run_id: str, body: PipelineStartRequest):
         )
     except Exception as exc:
         raise _pipeline_http_error(exc) from exc
+    _remember_pipeline_route(body, result)
     from fastapi.responses import JSONResponse
     return JSONResponse(status_code=202, content=result)
 
