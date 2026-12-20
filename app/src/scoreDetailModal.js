@@ -69,7 +69,6 @@ import { hasNodeExecution, registerNodeJob, stopNodeExecution } from './nodeExec
 import { prepareReviewBody, prepareAssets } from './runClient.js';
 import { getCurrentProjectId } from './currentProject.js';
 import { displayCell, isAssetCell } from './datasetContent.js';
-import { openNodeSettings } from './nodeSettingsBinding.js';
 import { BACKEND_API_BASE as NODE_SETTINGS_API } from './backendConfig.js';
 
 const API_BASE = BACKEND_API_BASE;
@@ -537,24 +536,6 @@ function parseFlexibleNonNegativeNumber(raw) {
   return n;
 }
 
-/**
- * Create Review node and start review API (job-based, like Run). Polling is handled by workflowCanvas.
- * @param {{ scoreNodeId: string, getReviewPayload: () => { prompt, run_results, output_fields, comparison_rows } | null, credentialId: string, at?: { x: number, y: number } }} options
- *   at: where the new Review goes on the canvas (a line let go over empty canvas)
- * @returns {Promise<{ reviewNodeId: string } | null>} reviewNodeId after node is created; null if payload/credential invalid
- */
-export async function runReviewFromScore({ scoreNodeId, getReviewPayload, credentialId, at }) {
-  const payload = await Promise.resolve(getReviewPayload && getReviewPayload());
-  if (!credentialId || !payload || !String(payload.prompt || '').trim()) return Promise.resolve(null);
-  const addEvent = new CustomEvent('workflow:add-prompt-review-node', { detail: { scoreNodeId, at, reviewCredentialId: credentialId,
-    evaluateRecordId: payload.evaluation_record_id, evaluateNodeId: payload.evaluation_node_id,
-    reviewMethodId: payload.review_method, reviewSettings: payload.settings_overrides } });
-  document.dispatchEvent(addEvent);
-  const reviewNodeId = addEvent.detail?.reviewNodeId || '';
-  if (!reviewNodeId) return Promise.resolve(null);
-  return runReviewStart({ reviewNodeId, payload, credentialId, registerPendingReview: addEvent.detail?.registerPendingReview }).then(() => ({ reviewNodeId }));
-}
-
 /** @param {unknown} raw */
 function reviewPreviewCellHtml(raw) {
   if (raw == null || raw === '') return '<span class="review-selection-preview-empty">—</span>';
@@ -974,7 +955,7 @@ export async function runReviewStart({ reviewNodeId, payload, credentialId, regi
   }
 }
 
-export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSets, getRunResultColumns, getGroundTruthHeaders, getRunResults, getRunWorkingSetContent, getGroundTruthContent, getReviewPayload, autoTriggerReview, getScoreMappingsFromCanvas, getRunInputColsCollapsed, setRunInputColsCollapsed, getScoreOutputColsCollapsed, setScoreOutputColsCollapsed, getScoreGtColsCollapsed, setScoreGtColsCollapsed, getRunState = null, history = null, runEvaluation = null }) {
+export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSets, getRunResultColumns, getGroundTruthHeaders, getRunResults, getRunWorkingSetContent, getGroundTruthContent, getReviewPayload, getScoreMappingsFromCanvas, getRunInputColsCollapsed, setRunInputColsCollapsed, getScoreOutputColsCollapsed, setScoreOutputColsCollapsed, getScoreGtColsCollapsed, setScoreGtColsCollapsed, getRunState = null, history = null, runEvaluation = null }) {
   getWorkingSets = getWorkingSets || (() => []);
   getRunResultColumns = getRunResultColumns || (() => []);
   getGroundTruthHeaders = getGroundTruthHeaders || (() => []);
@@ -982,7 +963,6 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
   getRunWorkingSetContent = getRunWorkingSetContent || (() => ({ headers: [], rows: [] }));
   getGroundTruthContent = getGroundTruthContent || (() => ({ headers: [], rows: [] }));
   getReviewPayload = getReviewPayload || (() => null);
-  autoTriggerReview = !!autoTriggerReview;
   const liveGetRunResults = getRunResults, liveGetRunWorkingSetContent = getRunWorkingSetContent, liveGetGroundTruthContent = getGroundTruthContent;
   const managedEvaluation = typeof runEvaluation === 'function';
   let evaluationRecord = null, evaluationRenderState = null, evaluationAbort = null, evaluationLoadId = 0;
@@ -1481,7 +1461,7 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
               <div class="score-detail-results-footer-row" id="score-detail-results-footer-row" hidden>
                 <button type="button" class="btn btn-secondary score-detail-save-to-workspace" id="score-detail-save-to-workspace" title="Save comparison table as a new dataset in workspace">Save to workspace</button>
                 <div class="score-detail-results-footer-right">
-                  <button type="button" class="btn btn-primary score-detail-add-prompt-review" id="score-detail-add-prompt-review" title="Check this Evaluate's Optimize settings, then create an Optimize node and run analysis">Optimize prompt</button>
+                  <button type="button" class="btn btn-primary score-detail-add-prompt-review" id="score-detail-add-prompt-review" title="Create an Optimize node from this evaluation and open it to choose its model and start">Optimize prompt</button>
                   <button type="button" class="btn btn-secondary score-detail-review-payload-preview" id="score-detail-review-payload-preview" title="Temporary: preview Optimize payload by input (model output vs ground-truth tables per group). Does not start an Optimize node job.">Debug</button>
                 </div>
               </div>
@@ -3474,24 +3454,13 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
     });
   }
 
-  // This Evaluate's Optimize settings (model, method, limits) live on the node (nodeSettingsForm.js).
-  async function startOptimize() {
-    const credentialId = (node?.dataset?.reviewCredentialId || '').trim();
-    if (!node?.dataset?.nodeId || !credentialId) return;
-    await runReviewFromScore({ scoreNodeId: node.dataset.nodeId, getReviewPayload, credentialId });
-  }
-
-  // Optimize prompt: its settings window opens first (what it runs with, saved in the node); Start Optimize runs it.
+  // Optimize prompt: a new Optimize node (not started) whose window opens on its Model settings tab; the model,
+  // method and limits are chosen there and its Optimize button starts it (workflowCanvas.js openNewOptimize).
   addPromptReviewBtn.addEventListener('click', () => {
-    if (!node?.dataset?.nodeId) return;
-    void openNodeSettings(node, {
-      prefill: true,
-      intro: 'What this Optimize runs with: check it, then start. Saved in this Evaluate and the project.',
-      confirmLabel: 'Start Optimize',
-      cancelLabel: 'Cancel',
-      requireModel: true,
-      onConfirm: () => { void startOptimize(); },
-    });
+    if (!node?.dataset?.nodeId || addPromptReviewBtn.disabled) return;
+    const scoreNodeId = node.dataset.nodeId;
+    close();
+    document.dispatchEvent(new CustomEvent('workflow:create-optimize', { detail: { scoreNodeId } }));
   });
 
   if (reviewPayloadPreviewBtn) {
@@ -3639,14 +3608,6 @@ export function openScoreDetailModal({ node, revealNode = () => {}, getWorkingSe
     }
     applyRulesFromMemory();
     renderRules();
-  }
-  if (autoTriggerReview && addPromptReviewBtn) {
-    // Started for the user (no window) when the model is set; otherwise the settings window asks for it.
-    setTimeout(() => {
-      if (addPromptReviewBtn.disabled) return;
-      if ((node?.dataset?.reviewCredentialId || '').trim()) void startOptimize();
-      else addPromptReviewBtn.click();
-    }, 200);
   }
 }
 

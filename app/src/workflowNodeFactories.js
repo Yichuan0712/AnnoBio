@@ -1,5 +1,4 @@
 import { fieldAllowedValues } from './outputFieldEnum.js';
-import { reviewSettingsOverrides } from './nodeSettings.js';
 import { optimizationApplyBlockReason } from './evaluationHistory.js';
 import { generateDisplayName, isDefaultGenerateName } from './nodeLabels.js';
 import { nodeDisplayColor, normalizeNodeColor } from './workflowNodeColors.js';
@@ -80,6 +79,7 @@ export function createWorkflowNodeFactories(deps = {}) {
     runToHere,
     loadStaleRecord,
     resumeReviewNode,
+    startReviewNode,
     applyReviewSuggestions,
     openSamplerDetailModal,
     openDatasetDetailModal,
@@ -94,9 +94,7 @@ export function createWorkflowNodeFactories(deps = {}) {
     getEvaluationPayload,
     runScoreNode,
     resolveRunCredentialId,
-    resolveReviewCredentialId,
     prefillNewNode = async () => {},
-    runReviewStart,
     DATASET_BORDER_COLORS,
     normalizeDatasetColorIndex,
     chooseAutomaticNodeColorIndex,
@@ -828,8 +826,8 @@ export function createWorkflowNodeFactories(deps = {}) {
         return { headers: (c.headers || []).slice(), rows: (c.rows || []).map((r) => r.slice()) };
       }
       async function getReviewPayload() {
-        if (getEvaluationPayload) return { ...await getEvaluationPayload(node.dataset.nodeId),
-          review_method: node.dataset.reviewMethod || undefined, settings_overrides: reviewSettingsOverrides(node) };
+        // What an Optimize of this Evaluate reads (shown by the payload preview); its settings are on the Optimize node.
+        if (getEvaluationPayload) return getEvaluationPayload(node.dataset.nodeId);
 
         if (!promptNode || !runNode || !node) return null;
         const promptText = promptNode.dataset.promptText || '';
@@ -870,9 +868,7 @@ export function createWorkflowNodeFactories(deps = {}) {
           output_fields: outputFields,
           output_schema,
           comparison_rows,
-          review_method: (node.dataset.reviewMethod || '').trim() || undefined,
           score_mapping: node.dataset.scoreMapping || undefined,
-          settings_overrides: reviewSettingsOverrides(node),
         };
       }
       openScoreDetailModal({
@@ -1086,8 +1082,18 @@ export function createWorkflowNodeFactories(deps = {}) {
           return false;
         }
       }
+      async function onStartOptimize() {
+        try {
+          await startReviewNode(node.dataset.nodeId);
+          return true;
+        } catch (error) {
+          showAlert(String(error?.message || error), { title: 'Optimize' });
+          return false;
+        }
+      }
       openReviewDetailModal({
         node,
+        onStartOptimize,
         getPayload,
         getReviewResult,
         updateReviewResult,

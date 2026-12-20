@@ -296,13 +296,13 @@ function runtimeHarness(result = reviewResult(), overrides = {}) {
     ...(node.type === 'prompt' ? { promptText: node.text, promptOutputFormat: JSON.stringify(node.outputFormat.fields) } : {}),
     ...(node.type === 'run' ? { runResults: node.runResults, runOutputFields: JSON.stringify([{ key: 'a' }]) } : {}),
     ...(node.type === 'score' ? { scoreGroundTruthId: 'gt', scoreMapping: JSON.stringify(node.scoreMapping) } : {}),
-    ...(node.type === 'promptReview' ? { reviewResult: node.reviewResult, reviewInterrupted: '1' } : {}),
+    ...(node.type === 'promptReview' ? { reviewResult: node.reviewResult, reviewInterrupted: '1', reviewCredentialId: 'cred' } : {}),
   }, style: {}, classList: { contains: (name) => name === `workflow-node--${node.type === 'promptReview' ? 'prompt-review' : node.type}` } }]));
   const pending = new Set();
   const requests = [];
   const runtime = createWorkflowCanvasRuntime({ getNodeById: (id) => elements.get(id), getConnections: () => state.connections,
     pendingReviews: new Map(), pendingReviewNodeIds: pending,
-    resolveReviewCredentialId: async () => 'cred', resolveRunCredentialId: async () => 'cred',
+    resolveRunCredentialId: async () => 'cred',
     emitCanvasChanged: () => {}, setReviewNodeProgress: () => {}, deriveOutputFields: (_rows, fields) => fields,
     parseScoreMappingBundle, flattenScoreRules, readRunInputTable: () => find(state, 'raw').datasetContent,
     datasetContentByNodeId: new Map([['gt', find(state, 'gt').datasetContent]]),

@@ -17,8 +17,16 @@ function escapeHtml(str) {
 
 const FIELDS = {
   run: { credential: 'runCredentialId', model: 'runModel', name: 'runName', label: 'Generate' },
-  score: { credential: 'reviewCredentialId', model: 'reviewModel', name: 'scoreName', label: 'Evaluate' },
+  promptReview: { credential: 'reviewCredentialId', model: 'reviewModel', name: 'promptReviewName', label: 'Optimize' },
 };
+
+/** An Optimize still to start or to resume uses its model; a finished one only records it (not mapped). */
+function usesModel(node) {
+  if (node?.type !== 'promptReview') return true;
+  if (node.reviewInterrupted === true || node.reviewPending === true) return true;
+  if (!String(node.reviewResult || '').trim()) return true;
+  try { return JSON.parse(node.reviewResult).streamComplete === false; } catch (_) { return false; }
+}
 
 const credentialModel = (c) => String(c?.model || c?.llm || '').trim();
 
@@ -31,7 +39,7 @@ export function missingCredentials(state, credentials) {
   const byId = new Map();
   for (const node of state?.nodes || []) {
     const fields = FIELDS[node?.type];
-    if (!fields) continue;
+    if (!fields || !usesModel(node)) continue;
     const credentialId = String(node[fields.credential] || '').trim();
     if (!credentialId || known.has(credentialId)) continue;
     const entry = byId.get(credentialId) || { credentialId, model: '', nodes: [] };

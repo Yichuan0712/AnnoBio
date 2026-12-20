@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copiedSettings, readField, REVIEW_FIELDS, RUN_FIELDS, runSettingsSummary, unsupportedParams } from '../src/nodeSettingsForm.js';
+import { readField, REVIEW_FIELDS, RUN_FIELDS, runSettingsSummary, unsupportedParams } from '../src/nodeSettingsForm.js';
 
 test('a field outside its range or of the wrong type is refused beside it; blank means not set', () => {
   const maxTokens = RUN_FIELDS.find((f) => f.key === 'run_max_tokens');
@@ -24,11 +24,4 @@ test('the run-confirmation line names the model, Max tokens and what is sent', (
   assert.equal(runSettingsSummary('gpt-4o', '{"run_max_tokens":4096,"run_params":{"temperature":0,"seed":42}}'),
     'gpt-4o · Max tokens 4096 · temperature 0, seed 42');
   assert.equal(runSettingsSummary('', {}), 'no model · Max tokens default · no generation parameters sent');
-});
-
-test('copying takes the other node\'s model and settings', () => {
-  const run = { runCredentialId: 'c1', runModel: 'gpt-4o', runSettings: '{"run_max_tokens":2048}' };
-  assert.deepEqual(copiedSettings(run, 'run'), { credentialId: 'c1', model: 'gpt-4o', settings: { run_max_tokens: 2048 } });
-  const score = { reviewCredentialId: 'c2', reviewModel: 'o3', reviewMethod: 'gepa', reviewSettings: { gepa_max_iterations: 20 } };
-  assert.deepEqual(copiedSettings(score, 'score'), { credentialId: 'c2', model: 'o3', method: 'gepa', settings: { gepa_max_iterations: 20 } });
 });

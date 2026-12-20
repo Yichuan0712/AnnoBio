@@ -181,8 +181,8 @@ DEFAULT_SETTINGS = {
     # The Agent model's context window in tokens; 0 = auto (the model registries, else
     # AGENT_FALLBACK_CONTEXT_TOKENS). Sizes the chat history the Agent sends (/api/agent/context).
     "agent_context_tokens": 0,
-    # Registered review method id (backend/review_methods.py); blank = registry default. There is no
-    # per-node choice; a method an older project saved on a Score node (dataset.reviewMethod) still wins.
+    # Registered review method id (backend/review_methods.py); blank = registry default. Only prefills a
+    # new Optimize node, which holds its own method (reviewMethodId, sent as review_method).
     "default_review_method": "",
     "run_max_tokens": 8192,
     "review_max_tokens": 32768,
@@ -1249,14 +1249,15 @@ def _credential_output_limit(item: dict) -> int | None:
 def _prefill_node(node_type: str, credential_id: str, current) -> dict:
     """{settings, notes, supported_params, output_limit, model} for a new node (node_settings prefill_*)."""
     settings = _load_settings()
-    if node_type == "score":
+    cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None) if credential_id else None
+    if node_type == "score":  # an Optimize node's settings
         from review_methods import DEFAULT_REVIEW_METHOD_ID, REGISTRY
 
         # Settings' method for new nodes when it is still registered, else the default method.
         method = str(settings.get("default_review_method") or "").strip()
         return {"settings": node_settings.prefill_review_settings(current, settings), "notes": [],
-                "method": method if method in REGISTRY else DEFAULT_REVIEW_METHOD_ID}
-    cred = next((item for item in _load_credentials() if item.get("id") == credential_id), None) if credential_id else None
+                "method": method if method in REGISTRY else DEFAULT_REVIEW_METHOD_ID,
+                "model": _credential_model(cred) if cred else None}
     supported = _supported_param_names(cred) if cred else None
     limit = _credential_output_limit(cred) if cred else None
     filled, notes = node_settings.prefill_run_settings(current, settings, supported_params=supported, output_limit=limit)
@@ -1280,11 +1281,15 @@ def _prefill_state(state: dict) -> dict:
             node["runSettings"] = result["settings"]
             if result.get("model") and not node.get("runModel"):
                 node["runModel"] = result["model"]
-        elif node.get("type") == "score":
+        elif node.get("type") == "promptReview" and not node.get("reviewResult"):
+            # An Optimize not started yet holds its own settings; a started one keeps what it ran with.
             parsed = node_settings._parse(node.get("reviewSettings"))
-            if all(parsed.get(key) is not None for key in node_settings.REVIEW_NODE_KEYS):
+            if all(parsed.get(key) is not None for key in node_settings.REVIEW_NODE_KEYS) and node.get("reviewMethodId"):
                 continue
-            node["reviewSettings"] = _prefill_node("score", "", node.get("reviewSettings"))["settings"]
+            result = _prefill_node("score", str(node.get("reviewCredentialId") or ""), node.get("reviewSettings"))
+            node["reviewSettings"] = result["settings"]
+            if not node.get("reviewMethodId"):
+                node["reviewMethodId"] = result["method"]
     return state
 
 
@@ -1308,8 +1313,8 @@ class NodeMigrateRequest(BaseModel):
 
 @app.post("/api/node-settings/migrate")
 def migrate_node_settings(body: NodeMigrateRequest):
-    """For a project saved before node settings: the state with each Generate / Score node given the
-    Settings values it used to read (only where it has none), and the list of what was written."""
+    """For a project saved before node settings: the state with each Generate node given the Settings
+    values it used to read (only where it has none), and the list of what was written."""
     state, written = node_settings.migrate_state(body.state, _load_settings())
     return {"state": state, "written": written}
 

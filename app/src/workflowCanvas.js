@@ -38,7 +38,6 @@ import {
 } from './scoreMappingBundle.js';
 import {
   openScoreDetailModal,
-  runReviewFromScore,
   runReviewStart,
   getScoreExportData,
   SCORE_GT_ROW_INDEX_COLUMN,
@@ -82,7 +81,7 @@ import { normalizePipelineLastRuns, normalizePipelineRoutes, planRoutePayload, s
 import { outputFieldLimits } from './runInputBuilder.js';
 import { addUsage, cleanUsage, readUsage } from './runUsage.js';
 import { applyNodeSettings, migrationNoticeText } from './nodeSettingsMigration.js';
-import { openNodeSettings, prefillNode, setNodeSettingsContext } from './nodeSettingsBinding.js';
+import { prefillNode, setNodeSettingsContext } from './nodeSettingsBinding.js';
 import { applyCredentialUpdates, mappedNodeUpdates, missingCredentials, openCredentialMappingDialog } from './nodeCredentialMapping.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
@@ -130,10 +129,6 @@ async function resolveRunCredentialId(runNode) {
 }
 
 /** The Evaluate's own Optimize model (or the one picked for this Optimize); '' when it has none. */
-async function resolveReviewCredentialId(scoreNode, preferredCredentialId = '') {
-  return String(preferredCredentialId || '').trim() || (scoreNode?.dataset?.reviewCredentialId || '').trim();
-}
-
 const MIN_CONTENT_PADDING = 200;
 const REVIEW_STREAM_PLAN_PCT = 4;
 const REVIEW_STREAM_DIAG_END_PCT = 24;
@@ -3228,6 +3223,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     loadStaleRecord: (nodeId) => loadStaleRecord(nodeId),
     runScoreNode: (nodeId, options) => runScoreNode(nodeId, options),
     resumeReviewNode: (nodeId) => resumeReviewNode(nodeId),
+    startReviewNode: (nodeId) => startReviewNode(nodeId),
     applyReviewSuggestions: (options) => applyReviewSuggestions(options),
     openSamplerDetailModal,
     openDatasetDetailModal,
@@ -3244,7 +3240,6 @@ export function buildWorkflowCanvas(root, options = {}) {
     getEvaluationPayload,
     loadEvaluationRecord,
     resolveRunCredentialId,
-    resolveReviewCredentialId,
     prefillNewNode: (node) => prefillNewNode(node),
     runReviewStart,
     DATASET_BORDER_COLORS,
@@ -3277,6 +3272,8 @@ export function buildWorkflowCanvas(root, options = {}) {
     updateScoreNode,
     updateScoreRowSelection,
     addPromptReviewNode,
+    createReviewNode,
+    startReviewNode,
     createAndRunReviewNode,
     resumeReviewNode,
     optimizeSuggestion,
@@ -3336,7 +3333,6 @@ export function buildWorkflowCanvas(root, options = {}) {
     reconcileHistory,
     reconcileRunHistory,
     resolveRunCredentialId,
-    resolveReviewCredentialId,
     prefillNewNode: (node) => prefillNewNode(node),
     pendingReviewNodeIds,
     pendingReviews,
@@ -3774,121 +3770,9 @@ export function buildWorkflowCanvas(root, options = {}) {
         if (node.dataset.nodeType !== 'run') return;
         document.dispatchEvent(new CustomEvent('workflow:add-score-node', { detail: { runNodeId: node.dataset.nodeId, at } }));
       },
-      'score-add-review': async () => {
+      'score-add-review': () => {
         if (node.dataset.nodeType !== 'score') return;
-        const scoreNode = node;
-        const workingSets = Array.from(nodesLayer.querySelectorAll('.workflow-node--dataset')).map((n) => {
-          const id = n.dataset.nodeId || '';
-          const content = datasetContentByNodeId.get(id);
-          const color = nodeDisplayColor(n);
-          return {
-            nodeId: id,
-            name: (n.dataset.datasetName || n.dataset.subsetName || '').trim() || 'Dataset',
-            headers: content?.headers ? content.headers.slice() : [],
-            color,
-          };
-        });
-        const runEdge = connections.find((c) => c.toId === scoreNode.dataset.nodeId && c.type === EDGE_TYPE_RUN_TO_SCORE);
-        const runNode = runEdge ? getNodeById(runEdge.fromId) : null;
-        const promptEdge = runNode ? connections.find((c) => c.toId === runNode.dataset.nodeId && c.type === EDGE_TYPE_PROMPT_TO_RUN) : null;
-        const promptNode = promptEdge ? getNodeById(promptEdge.fromId) : null;
-        function getRunResultColumns() {
-          if (!runNode) return [];
-          const cols = [];
-          cols.push({ key: '#', label: '#' });
-          let outputFields = [];
-          try {
-            const raw = runNode.dataset.runOutputFields || '[]';
-            const arr = JSON.parse(raw);
-            outputFields = Array.isArray(arr) ? arr : [];
-          } catch (_) {}
-          outputFields.forEach((f) => cols.push({ key: f.key || '', label: formatResultOutputColumnLabel((f.display || f.key || '').trim() || f.key || '—') }));
-          const wsContent = readRunInputTable(runNode);
-          const wsHeaders = (wsContent && wsContent.headers) ? wsContent.headers.slice() : [];
-          cols.push({ key: '[#]', label: 'Input: #' });
-          wsHeaders.forEach((h) => {
-            const headerText = String(h ?? '').trim() || ' ';
-            cols.push({ key: `[${headerText}]`, label: `Input: ${headerText}` });
-          });
-          return cols;
-        }
-        function getGroundTruthHeaders(wsNodeId) {
-          const c = datasetContentByNodeId.get(wsNodeId || '');
-          return (c && c.headers) ? c.headers.slice() : [];
-        }
-        function getRunResults() {
-          if (!runNode) return { results: [], outputFields: [] };
-          let results = [];
-          let outputFields = [];
-          try {
-            results = JSON.parse(runNode.dataset.runResults || '[]');
-            outputFields = JSON.parse(runNode.dataset.runOutputFields || '[]');
-          } catch (_) {}
-          return { results: Array.isArray(results) ? results : [], outputFields: Array.isArray(outputFields) ? outputFields : [] };
-        }
-        function getRunWorkingSetContent() {
-          const c = readRunInputTable(runNode);
-          return c ? { headers: (c.headers || []).slice(), rows: (c.rows || []).map((r) => r.slice()) } : { headers: [], rows: [] };
-        }
-        function getGroundTruthContent(wsNodeId) {
-          const c = datasetContentByNodeId.get(wsNodeId || '');
-          if (!c) return { headers: [], rows: [] };
-          return { headers: (c.headers || []).slice(), rows: (c.rows || []).map((r) => r.slice()) };
-        }
-        async function getReviewPayload() {
-          if (!promptNode || !runNode || !scoreNode) return null;
-          const promptText = promptNode.dataset.promptText || '';
-          if (!promptText.trim()) return null;
-          let runResults = [];
-          let outputFields = [];
-          try {
-            runResults = JSON.parse(runNode.dataset.runResults || '[]');
-            outputFields = JSON.parse(runNode.dataset.runOutputFields || '[]');
-          } catch (_) {}
-          let output_schema = null;
-          try {
-            const raw = JSON.parse(promptNode.dataset.promptOutputFormat || '[]');
-            const fields = (Array.isArray(raw) ? raw : []).map((o) => ({
-              key: o.key || '',
-              type: o.type || 'str',
-              description: o.description,
-              allow_none: o.allowNone === true || o.allow_none === true,
-              ...outputFieldLimits(o),
-            })).filter((f) => (f.key || '').trim());
-            if (fields.length > 0) {
-              output_schema = {
-                return_shape: promptNode.dataset.promptOutputReturnShape || 'single',
-                fields,
-              };
-            }
-          } catch (_) {}
-          const comparison_rows = await buildReviewComparisonRows(scoreNode, runNode, datasetContentByNodeId, promptText, readRunInputTable(runNode));
-          return {
-            prompt: promptText,
-            run_results: runResults,
-            output_fields: outputFields,
-            output_schema,
-            comparison_rows,
-            // Same request as the Score window's Review button.
-            review_method: (scoreNode.dataset.reviewMethod || '').trim() || undefined,
-            score_mapping: scoreNode.dataset.scoreMapping || undefined,
-            settings_overrides: reviewSettingsOverrides(scoreNode),
-          };
-        }
-        const credentialId = await resolveReviewCredentialId(scoreNode);
-        if (!credentialId) {
-          void openNodeSettings(scoreNode, { prefill: true, intro: 'Choose the model this Evaluate\'s Optimize uses, then optimize again.' });
-          return;
-        }
-        const started = await runReviewFromScore({
-          scoreNodeId: scoreNode.dataset.nodeId,
-          getReviewPayload,
-          credentialId,
-          at,
-        });
-        if (!started) {
-          showAlert('Could not start Optimize. Open Evaluate detail and ensure the prompt has text, Run has results, and ground truth is selected.', { title: 'Optimize' });
-        }
+        void openNewOptimize(node.dataset.nodeId, at);
       },
       'add-sampler': () => {
         if (node.dataset.nodeType !== 'dataset') return;
@@ -4815,6 +4699,26 @@ export function buildWorkflowCanvas(root, options = {}) {
     document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
   });
 
+  /*
+   * Optimize prompt (the Evaluate window's button, or the Evaluate's canvas action): a new Optimize node, not
+   * started, bound to the current evaluation and prefilled from Settings → Optimize; its window opens on the
+   * Model settings tab, where the user chooses the model and method and clicks Optimize.
+   */
+  async function openNewOptimize(scoreNodeId, at = null) {
+    try {
+      const created = await createReviewNode({ scoreNodeId });
+      const reviewNode = getNodeById(created.reviewNodeId);
+      if (at && reviewNode) { placeNewNodeAt(reviewNode, at); updateEdges(); }
+      document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+      reviewNode?.click();
+    } catch (error) {
+      showAlert(String(error?.message || error), { title: 'Optimize' });
+    }
+  }
+  document.addEventListener('workflow:create-optimize', (e) => {
+    if (e.detail?.scoreNodeId) void openNewOptimize(e.detail.scoreNodeId, e.detail.at || null);
+  });
+
   document.addEventListener('workflow:add-prompt-review-node', (e) => {
     const scoreNodeId = e.detail?.scoreNodeId || '';
     try {
@@ -5196,6 +5100,7 @@ export function buildWorkflowCanvas(root, options = {}) {
           reviewResult: reviewResult || undefined,
           reviewMethodId: node.dataset.reviewMethodId || undefined,
           reviewCredentialId: (node.dataset.reviewCredentialId || '').trim() || undefined,
+          reviewModel: (node.dataset.reviewModel || '').trim() || undefined,
           evaluateRecordId: node.dataset.evaluateRecordId || undefined,
           evaluateNodeId: node.dataset.evaluateNodeId || undefined,
           reviewSourceEarlier: node.dataset.reviewSourceEarlier === '1',
@@ -5435,6 +5340,7 @@ export function buildWorkflowCanvas(root, options = {}) {
         if (n.reviewSourceEarlier) promptReviewNode.dataset.reviewSourceEarlier = '1';
         if (n.reviewSettings) promptReviewNode.dataset.reviewSettings = typeof n.reviewSettings === 'string' ? n.reviewSettings : JSON.stringify(n.reviewSettings);
         if (typeof n.reviewCredentialId === 'string' && n.reviewCredentialId.trim()) promptReviewNode.dataset.reviewCredentialId = n.reviewCredentialId.trim();
+        if (typeof n.reviewModel === 'string' && n.reviewModel.trim()) promptReviewNode.dataset.reviewModel = n.reviewModel.trim();
         if (n.reviewResult && typeof n.reviewResult === 'string') {
           promptReviewNode.dataset.reviewResult = n.reviewResult;
         }
@@ -5520,7 +5426,6 @@ export function buildWorkflowCanvas(root, options = {}) {
     getCanvasState();
     root.querySelector('.pipeline-overview-overlay')?.refreshPipelineOverview?.();
     scheduleProcessOutputSync();
-    knownPromptRuns = promptRunIds();
     if (opened) {
       projectsOpened += 1;
       void migrateNodeSettings().then(() => mapNodeCredentials());
@@ -6438,7 +6343,6 @@ export function buildWorkflowCanvas(root, options = {}) {
       const modelOf = new Map((Array.isArray(credentials) ? credentials : []).map((c) => [c.id, c.model || c.llm || c.id]));
       for (const node of state?.nodes || []) {
         if (node.type === 'run' && node.runCredentialId && !node.runModel && modelOf.has(node.runCredentialId)) node.runModel = modelOf.get(node.runCredentialId);
-        if (node.type === 'score' && node.reviewCredentialId && !node.reviewModel && modelOf.has(node.reviewCredentialId)) node.reviewModel = modelOf.get(node.reviewCredentialId);
         applyNodeSettings(getNodeById(node.nodeId), node);
       }
       nodeSettingsVersion = 1;

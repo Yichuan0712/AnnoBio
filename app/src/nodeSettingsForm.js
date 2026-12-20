@@ -1,18 +1,18 @@
 /**
- * A node's settings (NODE_SETTINGS_DESIGN_CN.md): what a Generate or an Optimize (Score node) runs with,
- * saved on the node and in the project. One form, shown inline in the Generate window and in the
- * settings window (openNodeSettingsDialog) that opens for a new node, a model change, or the Settings
- * button. Runs read only these values; the values in Settings → Generate / Optimize only prefill them.
+ * A node's settings (NODE_SETTINGS_DESIGN_CN.md): what a Generate or an Optimize runs with, saved on the
+ * node and in the project. One form, shown in the Model settings tab of the Generate window and of the
+ * Optimize window (editable until that Optimize starts). Runs read only these values; the values in
+ * Settings → Generate / Optimize only prefill new nodes.
  *
  * Generate: model (runCredentialId + runModel), runSettings {run_max_tokens, run_max_retries, run_params}.
  *   The parameters listed are those the model takes (GET /api/credentials/{id}/run-params, as Settings did);
  *   an empty one is not sent. A new node is prefilled by POST /api/node-settings/prefill (temperature 0 and
  *   seed 42 when the model takes them; Max tokens lowered to the model's output limit, with a note).
- * Optimize: model (reviewCredentialId + reviewModel), reviewMethod, reviewSettings (REVIEW_FIELDS).
+ * Optimize (the promptReview node; form kind 'score'): model (reviewCredentialId + reviewModel), reviewMethodId,
+ *   reviewSettings (REVIEW_FIELDS).
  */
 
 import { BACKEND_API_BASE } from './backendConfig.js';
-import { mountModalDialog } from './modalDialog.js';
 import { paramLabel } from './runParams.js';
 import { REVIEW_FIELDS, RUN_FIELDS, parseObject, readField } from './nodeSettingsDefaults.js';
 
@@ -47,14 +47,6 @@ export function foldedRunSummary(modelName, runSettings) {
   if (settings.run_max_retries != null) parts.push(`Retries ${settings.run_max_retries}`);
   Object.entries(settings.run_params || {}).forEach(([name, value]) => parts.push(`${name} ${value}`));
   return parts.join(' · ');
-}
-
-/** Copy of another node's settings: model and runSettings (run nodes) or reviewSettings + method. */
-export function copiedSettings(source, kind) {
-  if (kind === 'score') {
-    return { credentialId: source.reviewCredentialId || '', model: source.reviewModel || '', method: source.reviewMethod || '', settings: parseObject(source.reviewSettings) };
-  }
-  return { credentialId: source.runCredentialId || '', model: source.runModel || '', settings: parseObject(source.runSettings) };
 }
 
 // ---------- Backend ----------
@@ -123,12 +115,12 @@ function modelOptions(credentials, selectedId) {
 /**
  * Mounts the settings form for a Generate ('run') or an Optimize ('score') node.
  * get(): {credentialId, model, method?, settings}; save({credentialId, model, method?, settings});
- * others: no longer shown (there is no "Copy settings from"); methods: [{id, label}] (score);
+ * methods: [{id, label}] (score);
  * modelLocked: the model cannot change (the node has run). collapsible: folds under "Model: <name>" (or "Model
  * settings" with no model) and an arrow (the Generate window; the summary shows on hover), open by itself while the model is missing or something needs fixing.
  * Returns {refresh, setDisabled}.
  */
-export function mountNodeSettingsForm(container, { kind = 'run', get, save, others = [], methods = [], modelLocked = false, collapsible = false, onRender = null }) {
+export function mountNodeSettingsForm(container, { kind = 'run', get, save, methods = [], modelLocked = false, collapsible = false, onRender = null }) {
   container.classList.add('node-settings-form');
   let credentials = [];
   let specs = [];
@@ -274,47 +266,4 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
 
   void render();
   return { refresh: render, setDisabled, read: readAll };
-}
-
-/**
- * The settings window: the same form in a dialog. Closing keeps what is filled in; a node left without a
- * model is refused when it runs. With onConfirm (Optimize prompt), the main button is confirmLabel
- * ("Start Optimize"), a cancelLabel button closes without it, and requireModel keeps the main button off
- * until a model is chosen.
- */
-export function openNodeSettingsDialog({ title, intro = '', onClose, onConfirm = null, confirmLabel = 'Done', cancelLabel = '', requireModel = false, ...formOptions }) {
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay modal-overlay--node-settings';
-  overlay.setAttribute('aria-labelledby', 'node-settings-title');
-  overlay.innerHTML = `<div class="modal-panel modal-panel--node-settings">
-      <div class="modal-header"><h2 class="modal-title" id="node-settings-title">${escapeHtml(title)}</h2>
-        <button type="button" class="modal-close" aria-label="Close">×</button></div>
-      <div class="modal-body">
-        ${intro ? `<p class="settings-tab-intro">${escapeHtml(intro)}</p>` : ''}
-        <div class="node-settings-host"></div>
-        <div class="modal-footer-actions">${cancelLabel ? `<button type="button" class="btn btn-secondary node-settings-cancel">${escapeHtml(cancelLabel)}</button>` : ''}<button type="button" class="btn btn-primary node-settings-done">${escapeHtml(confirmLabel)}</button></div>
-      </div></div>`;
-  const doneBtn = overlay.querySelector('.node-settings-done');
-  const syncDone = () => {
-    if (!requireModel) return;
-    const hasModel = Boolean(String(formOptions.get()?.credentialId || '').trim());
-    doneBtn.disabled = !hasModel;
-    doneBtn.title = hasModel ? '' : 'Choose a model first';
-  };
-  const form = mountNodeSettingsForm(overlay.querySelector('.node-settings-host'), {
-    ...formOptions,
-    save(value) { formOptions.save(value); syncDone(); },
-  });
-  syncDone();
-  const close = mountModalDialog(overlay, () => onClose?.());
-  overlay.querySelector('.modal-close').addEventListener('click', close);
-  overlay.querySelector('.node-settings-cancel')?.addEventListener('click', close);
-  doneBtn.addEventListener('click', () => {
-    if (form.read() === null) return;
-    syncDone();
-    if (doneBtn.disabled) return;
-    close();
-    onConfirm?.();
-  });
-  return { close, form };
 }

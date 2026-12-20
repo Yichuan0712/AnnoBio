@@ -11,7 +11,10 @@ import { addUsage, cleanUsage } from './runUsage.js';
 import { postRun } from './runClient.js';
 import { getCurrentProjectId } from './currentProject.js';
 import { imageCell } from './datasetContent.js';
-import { runSettingsOverrides, reviewSettingsOverrides } from './nodeSettings.js';
+import { runSettingsOverrides } from './nodeSettings.js';
+import { prefillNode } from './nodeSettingsBinding.js';
+import { parseObject } from './nodeSettingsDefaults.js';
+import { soleTestedModel } from './modelPicker.js';
 import { nodeBaseColor, nodeDisplayColor } from './workflowNodeColors.js';
 import { reviewNeedsResume } from './executionResumeState.js';
 import { optimizeReviewSuggestion, optimizedReviewSuggestion } from './reviewSuggestionOptimizer.js';
@@ -58,7 +61,6 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     reconcileHistory,
     reconcileRunHistory,
     resolveRunCredentialId,
-    resolveReviewCredentialId,
     pendingReviewNodeIds,
     pendingReviews,
     registerPendingReview,
@@ -1049,8 +1051,8 @@ export function createWorkflowCanvasRuntime(deps = {}) {
   }
 
   async function buildReviewPayloadForScoreNode(scoreNode) {
-    if (getEvaluationPayload) return { payload: { ...await getEvaluationPayload(scoreNode.dataset.nodeId),
-      review_method: scoreNode.dataset.reviewMethod || undefined, settings_overrides: reviewSettingsOverrides(scoreNode) } };
+    // The evaluation the Optimize reads; its model, method and limits come from the Optimize node (reviewPayloadFor).
+    if (getEvaluationPayload) return { payload: await getEvaluationPayload(scoreNode.dataset.nodeId) };
 
     if (!scoreNode || !scoreNode.classList.contains('workflow-node--score')) {
       throw new Error('Evaluate node was not found.');
@@ -1142,9 +1144,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
         output_fields: outputFields,
         output_schema: outputSchema,
         comparison_rows: comparisonRows,
-        review_method: (scoreNode.dataset.reviewMethod || '').trim() || undefined,
         score_mapping: scoreNode.dataset.scoreMapping || undefined,
-        settings_overrides: reviewSettingsOverrides(scoreNode),
       },
     };
   }
@@ -1155,7 +1155,7 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     left,
     top,
     ensureUniqueName = false,
-    reviewCredentialId = '',
+    reviewCredentialId = '', reviewModel = '',
     evaluateRecordId = '', evaluateNodeId = '', reviewMethodId = '', reviewSettings = null,
   } = {}) {
     const normalizedScoreNodeId = String(scoreNodeId || '').trim();
@@ -1186,13 +1186,13 @@ export function createWorkflowCanvasRuntime(deps = {}) {
       if (boundId) {
         promptReviewNode.dataset.evaluateRecordId = boundId;
         promptReviewNode.dataset.evaluateNodeId = evaluateNodeId || normalizedScoreNodeId;
-        promptReviewNode.dataset.reviewMethodId = reviewMethodId || scoreNode.dataset.reviewMethod || '';
-        promptReviewNode.dataset.reviewSettings = JSON.stringify(reviewSettings || reviewSettingsOverrides(scoreNode) || {});
       }
-
-      // The Optimize keeps the model it runs with; the Evaluate's model only seeds the next Optimize.
-      const model = String(reviewCredentialId || scoreNode.dataset.reviewCredentialId || '').trim();
+      // Its own model, method and limits (the Evaluate holds none): given here, or set in its window before it starts.
+      if (reviewMethodId) promptReviewNode.dataset.reviewMethodId = reviewMethodId;
+      promptReviewNode.dataset.reviewSettings = JSON.stringify(parseObject(reviewSettings));
+      const model = String(reviewCredentialId || '').trim();
       if (model) promptReviewNode.dataset.reviewCredentialId = model;
+      if (String(reviewModel || '').trim()) promptReviewNode.dataset.reviewModel = String(reviewModel).trim();
       getConnectionsList().push({
         fromId: normalizedScoreNodeId,
         toId: promptReviewNode.dataset.nodeId,
@@ -1217,39 +1217,89 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     };
   }
 
+  function scoreNodeFor(scoreNodeId) {
+    const normalizedScoreNodeId = String(scoreNodeId || '').trim();
+    if (!normalizedScoreNodeId) throw new Error('Evaluate node id is required.');
+    const scoreNode = getNodeById(normalizedScoreNodeId);
+    if (!scoreNode || !scoreNode.classList.contains('workflow-node--score')) throw new Error('Evaluate node was not found.');
+    return scoreNode;
+  }
+
+  /** What an Optimize sends: its evaluation snapshot, with the model's method and limits from the Optimize node only. */
+  async function reviewPayloadFor(reviewNode, scoreNode) {
+    let payload;
+    if (getEvaluationPayload) {
+      if (!reviewNode.dataset.evaluateRecordId) throw new Error('This legacy Optimize has no fixed evaluation snapshot. Create a new Optimize from Evaluate.');
+      payload = await getEvaluationPayload(reviewNode.dataset.evaluateNodeId || scoreNode.dataset.nodeId, { recordId: reviewNode.dataset.evaluateRecordId });
+    } else ({ payload } = await buildReviewPayloadForScoreNode(scoreNode));
+    return { ...payload, review_method: (reviewNode.dataset.reviewMethodId || '').trim() || undefined,
+      settings_overrides: parseObject(reviewNode.dataset.reviewSettings) };
+  }
+
+  const reviewIsPending = (reviewNodeId) => pendingReviewNodeIds.has(reviewNodeId) || pendingReviews.has(reviewNodeId);
+
+  /**
+   * Optimize prompt (Evaluate window or the Evaluate's canvas action): an Optimize node bound to the current
+   * evaluation, not started. Its settings are prefilled from Settings → Optimize (model: the only tested one,
+   * else none); the user checks them in its window and clicks Optimize (startReviewNode).
+   */
+  async function createReviewNode({ scoreNodeId = '', name = '' } = {}) {
+    const scoreNode = scoreNodeFor(scoreNodeId);
+    const evaluation = getEvaluationPayload ? await getEvaluationPayload(scoreNode.dataset.nodeId) : null;
+    const credentialId = await soleTestedModel().catch(() => '');
+    const created = addPromptReviewNode({
+      scoreNodeId: scoreNode.dataset.nodeId, name, ensureUniqueName: true,
+      evaluateRecordId: evaluation?.evaluation_record_id || '', evaluateNodeId: evaluation?.evaluation_node_id || '',
+      reviewCredentialId: credentialId || '',
+    });
+    const reviewNode = getNodeById(created.reviewNodeId);
+    if (!reviewNode) throw new Error('Optimize node could not be created.');
+    await prefillNode(reviewNode);
+    return created;
+  }
+
+  /** Starts an Optimize that has not run, with its own model, method and limits (no Settings fallback). */
+  async function startReviewNode(reviewNodeId, { payload: given = null } = {}) {
+    const { reviewNode, scoreNode } = getReviewContext(reviewNodeId);
+    if (parseReviewResult(reviewNode) || reviewNode.dataset.reviewInterrupted === '1' || reviewIsPending(reviewNodeId)) {
+      throw new Error('This Optimize has already started. Its settings are the record of that run; click Optimize prompt in the Evaluate window for a new one.');
+    }
+    const credentialId = String(reviewNode.dataset.reviewCredentialId || '').trim();
+    if (!credentialId) throw new Error('This Optimize has no model. Choose one in its Model settings tab.');
+    const payload = given
+      ? { ...given, review_method: (reviewNode.dataset.reviewMethodId || '').trim() || undefined, settings_overrides: parseObject(reviewNode.dataset.reviewSettings) }
+      : await reviewPayloadFor(reviewNode, scoreNode);
+    await runReviewStart({ reviewNodeId, payload, credentialId, registerPendingReview });
+    if (!reviewIsPending(reviewNodeId)) throw new Error('Optimize request did not start successfully.');
+    return { reviewNodeId, started: true, waitRequired: true };
+  }
+
+  /** The Agent's Optimize: a new Optimize node with the given settings, started at once (no window). */
   async function createAndRunReviewNode({
     scoreNodeId = '',
     reviewCredentialId = '',
+    reviewModel = '',
+    reviewMethodId = '',
+    reviewSettings = null,
     name = '',
     left,
     top,
     ensureUniqueName = true,
   } = {}) {
-    const normalizedScoreNodeId = String(scoreNodeId || '').trim();
-    if (!normalizedScoreNodeId) {
-      throw new Error('Evaluate node id is required.');
-    }
-    const scoreNode = getNodeById(normalizedScoreNodeId);
-    if (!scoreNode || !scoreNode.classList.contains('workflow-node--score')) {
-      throw new Error('Evaluate node was not found.');
-    }
-
+    const scoreNode = scoreNodeFor(scoreNodeId);
+    const credentialId = String(reviewCredentialId || '').trim();
+    if (!credentialId) throw new Error('Optimize credential id is required before starting optimization.');
     const { payload } = await buildReviewPayloadForScoreNode(scoreNode);
-    const resolvedReviewCredentialId = await resolveReviewCredentialId(scoreNode, reviewCredentialId);
-    if (!resolvedReviewCredentialId) {
-      throw new Error('Optimize credential id is required before starting optimization.');
-    }
-    scoreNode.dataset.reviewCredentialId = resolvedReviewCredentialId;
-
     const created = addPromptReviewNode({
-      scoreNodeId: normalizedScoreNodeId,
+      scoreNodeId: scoreNode.dataset.nodeId,
       name,
       left,
       top,
       ensureUniqueName,
-      reviewCredentialId: resolvedReviewCredentialId,
+      reviewCredentialId: credentialId,
+      reviewModel,
       evaluateRecordId: payload.evaluation_record_id, evaluateNodeId: payload.evaluation_node_id,
-      reviewMethodId: payload.review_method, reviewSettings: payload.settings_overrides,
+      reviewMethodId, reviewSettings,
     });
     const reviewNodeId = String(created?.reviewNodeId || created?.nodeId || '').trim();
     const createdReviewEl = reviewNodeId ? getNodeById(reviewNodeId) : null;
@@ -1259,27 +1309,15 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     if (!reviewNodeId) {
       throw new Error('Optimize node could not be created.');
     }
-
-    await runReviewStart({
-      reviewNodeId,
-      payload,
-      credentialId: resolvedReviewCredentialId,
-      registerPendingReview,
-    });
-
+    await startReviewNode(reviewNodeId, { payload });
     const reviewNode = getNodeById(reviewNodeId);
-    const pending = pendingReviewNodeIds.has(reviewNodeId) || pendingReviews.has(reviewNodeId);
-    if (!pending) {
-      throw new Error('Optimize request did not start successfully.');
-    }
-
     return {
       ...created,
       started: true,
       waitRequired: true,
-      scoreNodeId: normalizedScoreNodeId,
+      scoreNodeId: scoreNode.dataset.nodeId,
       reviewNodeId,
-      reviewCredentialId: resolvedReviewCredentialId,
+      reviewCredentialId: credentialId,
       reviewProgress: Number.parseInt(reviewNode?.dataset?.reviewProgress || '0', 10) || 0,
     };
   }
@@ -1288,17 +1326,10 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     const { reviewNode, scoreNode } = getReviewContext(reviewNodeId);
     if (!reviewNeedsResume({ result: parseReviewResult(reviewNode), interrupted: reviewNode.dataset.reviewInterrupted === '1',
       streaming: pendingReviews.has(reviewNodeId) || pendingReviewNodeIds.has(reviewNodeId) })) throw new Error('This Optimize has no interrupted task to resume.');
-    let payload;
-    if (getEvaluationPayload) {
-      if (!reviewNode.dataset.evaluateRecordId) throw new Error('This legacy Optimize has no fixed evaluation snapshot. Create a new Optimize from Evaluate.');
-      payload = { ...await getEvaluationPayload(reviewNode.dataset.evaluateNodeId || scoreNode.dataset.nodeId, { recordId: reviewNode.dataset.evaluateRecordId }),
-        review_method: reviewNode.dataset.reviewMethodId || undefined,
-        settings_overrides: JSON.parse(reviewNode.dataset.reviewSettings || '{}') };
-    } else ({ payload } = await buildReviewPayloadForScoreNode(scoreNode));
-    // Resume with the model this Optimize started with, even if the Evaluate's model changed since.
-    const credentialId = await resolveReviewCredentialId(scoreNode, reviewNode.dataset.reviewCredentialId);
-    if (!credentialId) throw new Error('This Optimize has no model. Choose one in the Evaluate\'s Optimize settings.');
-    reviewNode.dataset.reviewCredentialId = credentialId;
+    const payload = await reviewPayloadFor(reviewNode, scoreNode);
+    // Resume with the model this Optimize started with.
+    const credentialId = String(reviewNode.dataset.reviewCredentialId || '').trim();
+    if (!credentialId) throw new Error('This Optimize has no model recorded, so it cannot resume. Click Optimize prompt in the Evaluate window for a new one.');
     await runReviewStart({ reviewNodeId, payload, credentialId, registerPendingReview });
     if (!pendingReviews.has(reviewNodeId) && !pendingReviewNodeIds.has(reviewNodeId)) throw new Error('Optimize request did not start successfully.');
     return { reviewNodeId, started: true, waitRequired: true };
@@ -2142,6 +2173,8 @@ export function createWorkflowCanvasRuntime(deps = {}) {
     updateScoreNode,
     updateScoreRowSelection,
     addPromptReviewNode,
+    createReviewNode,
+    startReviewNode,
     createAndRunReviewNode,
     resumeReviewNode,
     optimizeSuggestion,

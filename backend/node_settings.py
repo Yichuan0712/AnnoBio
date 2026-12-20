@@ -1,8 +1,10 @@
 """Settings that live on nodes (NODE_SETTINGS_DESIGN_CN.md).
 
 A Generate node holds its model (runCredentialId, plus runModel: the model name, for mapping the credential
-on another computer) and runSettings {run_max_tokens, run_max_retries, run_params}. A Score node, which runs
-Optimize, holds reviewCredentialId (+ reviewModel), reviewMethod and reviewSettings (REVIEW_NODE_KEYS).
+on another computer) and runSettings {run_max_tokens, run_max_retries, run_params}. An Optimize node
+(promptReview) holds reviewCredentialId (+ reviewModel), reviewMethodId and reviewSettings (REVIEW_NODE_KEYS),
+sent as the review request's credential_id, review_method and settings_overrides. An Evaluate (Score) node
+holds no Optimize settings (values an older project saved there are left as they are, unused).
 
 At run time only the node's values count: a value the node leaves out takes the built-in default below,
 the same on every computer, never the Settings page; generation parameters the node leaves out are not sent.
@@ -10,7 +12,7 @@ Concurrency is the exception: it only affects speed and stays in Settings (per m
 settings_overrides are the node's values (or a one-off trial run's).
 
 The Settings page's values are used only to prefill new nodes (prefill_*) and, once, to write into the
-nodes of a project saved before this (migrate_state).
+Generate nodes of a project saved before this (migrate_state).
 """
 from __future__ import annotations
 
@@ -62,7 +64,7 @@ def run_settings_for(settings: dict, credential_id, overrides: dict | None) -> d
 
 
 def review_settings_for(settings: dict, overrides: dict | None) -> dict:
-    """What an Optimize (review) run uses: the Score node's values, built-in defaults for what it leaves out."""
+    """What an Optimize (review) run uses: the Optimize node's values, built-in defaults for what it leaves out."""
     node = dict(overrides or {})
     out = {**settings}
     for key in REVIEW_NODE_KEYS:
@@ -130,7 +132,7 @@ def prefill_run_settings(current, settings: dict, *, supported_params: list[str]
 
 
 def prefill_review_settings(current, settings: dict) -> dict:
-    """A new Optimize (Score node) reviewSettings: what it has, then Settings' defaults for new nodes,
+    """A new Optimize node's reviewSettings: what it has, then Settings' defaults for new nodes,
     then the built-in values."""
     out = _parse(current)
     for key, builtin in REVIEW_NODE_DEFAULTS.items():
@@ -148,7 +150,7 @@ def _settings_of_model(settings: dict, credential_id: str) -> dict:
 
 
 def migrate_state(state: dict, settings: dict) -> tuple[dict, list[dict]]:
-    """Writes into each Generate and Score node what it used to take from Settings (then-current values:
+    """Writes into each Generate node what it used to take from Settings (then-current values:
     the shared ones and its model's own), only where the node has no value of its own. Returns the new
     state (marked nodeSettingsVersion 1) and what was written, per node, for the one-time notice.
     A state already marked is returned unchanged."""
@@ -180,23 +182,6 @@ def migrate_state(state: dict, settings: dict) -> tuple[dict, list[dict]]:
                     values["run_params"] = params
             node["runSettings"] = run_settings
             name = node.get("runName") or node.get("nodeId")
-        elif node.get("type") == "score":
-            credential_id = str(node.get("reviewCredentialId") or "").strip()
-            if not credential_id and settings.get("default_review_credential_id"):
-                node["reviewCredentialId"] = str(settings["default_review_credential_id"])
-                values["model"] = node["reviewCredentialId"]
-            if not str(node.get("reviewMethod") or "").strip() and settings.get("default_review_method"):
-                node["reviewMethod"] = str(settings["default_review_method"])
-                values["method"] = node["reviewMethod"]
-            own = _settings_of_model(settings, node.get("reviewCredentialId") or "")
-            review_settings = _parse(node.get("reviewSettings"))
-            for key, builtin in REVIEW_NODE_DEFAULTS.items():
-                if review_settings.get(key) is None:
-                    value = own.get(key, settings.get(key))
-                    review_settings[key] = value if value is not None and type(value) is type(builtin) else builtin
-                    values[key] = review_settings[key]
-            node["reviewSettings"] = review_settings
-            name = node.get("scoreName") or node.get("nodeId")
         else:
             continue
         if values:

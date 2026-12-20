@@ -9567,3 +9567,7 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .review-detail-model-note { margin: 4px 0 12px; }
 .review-detail-model-settings { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; align-items: baseline; }
 .review-detail-model-settings__value { font-size: 13px; color: var(--text); }
+.review-detail-model-settings[hidden] { display: none; }
+.review-detail-model-form { max-width: 620px; }
+.review-detail-start-row { display: flex; justify-content: flex-end; margin-top: 16px; }
+.review-detail-start-row[hidden] { display: none; }

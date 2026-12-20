@@ -43,7 +43,7 @@ class RuntimeTest(unittest.TestCase):
         out = node_settings.run_settings_for(LEGACY, "other", {"run_max_tokens": 1000, "run_max_retries": 0, "run_concurrency": 2})
         self.assertEqual((out["run_max_tokens"], out["run_max_retries"], out["run_concurrency"], out["run_params"]), (1000, 0, 2, {}))
 
-    def test_optimize_reads_only_the_score_node(self):
+    def test_optimize_reads_only_the_optimize_node(self):
         out = node_settings.review_settings_for(LEGACY, {"gepa_max_iterations": 5})
         self.assertEqual((out["review_max_tokens"], out["gepa_max_iterations"]), (32768, 5))
         self.assertEqual(main._resolve_review_method_id("", LEGACY), "")
@@ -111,10 +111,16 @@ class PrefillTest(unittest.TestCase):
                 mock.patch.object(main, "_load_credentials", return_value=[]), \
                 mock.patch.object(main, "_load_settings", return_value=LEGACY):
             pid = project_store.create_project(project_store.ProjectCreate(name="P"))["id"]
-            project_store.save_project(pid, project_store.ProjectSave(state=canvas(score={}, nodeSettingsVersion=1)))
+            state = canvas(score={}, nodeSettingsVersion=1)
+            state["nodes"] += [{"type": "promptReview", "nodeId": "new"},
+                               {"type": "promptReview", "nodeId": "ran", "reviewResult": "{}", "reviewSettings": {"review_max_tokens": 700}}]
+            project_store.save_project(pid, project_store.ProjectSave(state=state))
             nodes = {n["nodeId"]: n for n in project_store.get_project(pid)["state"]["nodes"]}
             self.assertEqual(nodes["r"]["runSettings"], {"run_max_tokens": 4000, "run_max_retries": 1})
-            self.assertEqual(nodes["s"]["reviewSettings"]["gepa_max_iterations"], 30)
+            # An Optimize not started gets Settings → Optimize; one that ran and the Evaluate are left alone.
+            self.assertEqual((nodes["new"]["reviewSettings"]["gepa_max_iterations"], nodes["new"]["reviewMethodId"]), (30, "gepa"))
+            self.assertEqual(nodes["ran"]["reviewSettings"], {"review_max_tokens": 700})
+            self.assertNotIn("reviewSettings", nodes["s"])
             # Not marked: saved as it is (older states are migrated by the app when opened).
             project_store.save_project(pid, project_store.ProjectSave(state=canvas()))
             self.assertNotIn("runSettings", project_store.get_project(pid)["state"]["nodes"][2])
@@ -127,13 +133,11 @@ class MigrationTest(unittest.TestCase):
         run = migrated["nodes"][2]
         self.assertEqual(run["runCredentialId"], "cred")
         self.assertEqual(run["runSettings"], {"run_max_retries": 5, "run_max_tokens": 2048, "run_params": {"temperature": 0.3}})
-        score = migrated["nodes"][3]
-        self.assertEqual((score["reviewCredentialId"], score["reviewMethod"]), ("rev", "gepa"))
-        self.assertEqual((score["reviewSettings"]["review_max_tokens"], score["reviewSettings"]["gepa_max_iterations"]), (500, 30))
+        # The Evaluate holds no Optimize settings now: left as it was.
+        self.assertEqual(migrated["nodes"][3], state["nodes"][3])
         self.assertEqual(migrated["nodeSettingsVersion"], 1)
         by_type = {item["type"]: item["values"] for item in written}
-        self.assertEqual(by_type["run"], {"model": "cred", "run_max_tokens": 2048, "run_params": {"temperature": 0.3}})
-        self.assertNotIn("review_max_tokens", by_type["score"])
+        self.assertEqual(by_type, {"run": {"model": "cred", "run_max_tokens": 2048, "run_params": {"temperature": 0.3}}})
         self.assertNotIn("nodeSettingsVersion", state)  # the input is not changed
 
     def test_a_migrated_state_is_left_alone(self):
