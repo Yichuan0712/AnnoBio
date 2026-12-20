@@ -2246,7 +2246,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
 
   // Model settings tab: the settings form, as in the Generate window. Before it starts it is editable and the
   // Optimize button starts it; once started the same form stays, greyed out, and the button stays too:
-  // Stop while it runs, Resume if it was interrupted, then "Optimize again" (disabled: a new Optimize is made
+  // Stop while it runs, Resume if it was interrupted, then "Finished" (disabled: a new Optimize is made
   // from the Evaluate window).
   let settingsForm = null;
   const startRow = overlay.querySelector('.review-detail-start-row');
@@ -2277,7 +2277,7 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
     } else if (isResumable()) {
       setButton('Resume', { primary: true, title: 'Continue this Optimize where it stopped.' });
     } else {
-      setButton('Optimize again', { disabled: true, title: 'To optimize again, click Optimize prompt in the Evaluate window: it creates a new Optimize.' });
+      setButton('Finished', { disabled: true, title: 'This Optimize has finished. For another, click Optimize prompt in the Evaluate window: it creates a new Optimize.' });
     }
   }
   function showStarted() {
