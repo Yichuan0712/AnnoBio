@@ -1,5 +1,5 @@
 import { fieldAllowedValues } from './outputFieldEnum.js';
-import { fillModelPicker, pickedModel } from './modelPicker.js';
+import { soleTestedModel } from './modelPicker.js';
 import { attachModalPaneCycle } from './paneToggleButton.js';
 import { isTaskLocked } from './runTaskLocks.js';
 import { openPromptSchemaEditor } from './promptSchemaUi.js';
@@ -297,7 +297,6 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
               <div class="prompt-actions">
                 <div class="prompt-actions__trailing">
                   <button type="button" class="btn btn-secondary prompt-detail-export-local" title="Save prompt as a text file">Save as file</button>
-                  <select class="dataset-meta-input model-picker prompt-detail-run-model" aria-label="Model for the new Generate"></select>
                   <button type="button" class="btn btn-primary prompt-detail-sections-btn-run" id="prompt-detail-sections-btn-run">Create Generate</button>
                 </div>
               </div>
@@ -438,17 +437,17 @@ export function openPromptDetailModal({ name = '', text = '', node: sourceNode =
   }
 
   const sectionsBtnRun = overlay.querySelector('.prompt-detail-sections-btn-run');
-  const runModelPicker = overlay.querySelector('.prompt-detail-run-model');
   if (sectionsBtnRun && onRunPrompt) {
-    // The model the new Generate starts with; its settings window then opens to confirm it and the rest.
-    void fillModelPicker(runModelPicker);
-    sectionsBtnRun.addEventListener('click', () => {
-      onRunPrompt(pickedModel(runModelPicker));
+    // The new Generate's settings window opens and asks for its model; with one tested model on this
+    // computer, that model is chosen already.
+    sectionsBtnRun.addEventListener('click', async () => {
+      sectionsBtnRun.disabled = true;
+      const credentialId = await soleTestedModel();
+      onRunPrompt(credentialId);
       teardownPromptDetailModal();
     });
   } else if (sectionsBtnRun) {
     sectionsBtnRun.style.display = 'none';
-    runModelPicker.hidden = true;
   }
 
   let currentSchemaFields = (outputFormat.fields || []).map((o) => ({

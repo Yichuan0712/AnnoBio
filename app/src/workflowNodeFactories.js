@@ -302,7 +302,7 @@ export function createWorkflowNodeFactories(deps = {}) {
           left: (parseFloat(node.style.left) || 0) + (node.offsetWidth || 280) + NEW_NODE_OFFSET,
           top: parseFloat(node.style.top) || 0, title: 'Generate',
         });
-        // The model picked beside Create Generate; the settings window opens to confirm it and the rest.
+        // The only tested model, if there is just one; the settings window opens to choose or confirm it.
         if (runNode && credentialId) runNode.dataset.runCredentialId = credentialId;
         if (runNode) runNode.dataset.settingsAsked = '1';
         if (runNode?.dataset?.nodeId) {

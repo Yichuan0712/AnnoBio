@@ -1,6 +1,7 @@
 /**
- * The model picker beside Create Generate and Optimize prompt: the credentials whose Test passed in
- * Settings → Credentials. The node created by the button keeps the picked model.
+ * Tested models (credentials whose Test passed in Settings → Credentials). Create Generate has no picker
+ * beside it any more: the new node's settings window asks for the model (soleTestedModel preselects it
+ * when there is only one). fillModelPicker stays for any picker that still lists them.
  */
 
 import { BACKEND_API_BASE } from './backendConfig.js';
@@ -51,6 +52,12 @@ export async function fillModelPicker(select, { preferredIds = [] } = {}) {
   const syncTitle = () => { select.title = select.selectedOptions[0]?.textContent || ''; };
   syncTitle();
   select.addEventListener('change', syncTitle);
+}
+
+/** The id of the only tested model on this computer, or '' when there are none or several. */
+export async function soleTestedModel() {
+  const models = testedModels(await fetchJson('/api/credentials', []));
+  return models.length === 1 ? models[0].id : '';
 }
 
 /** The picked credential id, or '' when the picker offers none. */

@@ -39,6 +39,16 @@ export function runSettingsSummary(modelName, runSettings) {
   return parts.join(' · ');
 }
 
+/** "Model: gpt-4o-mini · Max tokens 1200 · Retries 1 · temperature 0 · seed 42" (the folded Generate settings). */
+export function foldedRunSummary(modelName, runSettings) {
+  const settings = parseObject(runSettings);
+  const parts = [`Model: ${modelName || 'not chosen'}`];
+  if (settings.run_max_tokens != null) parts.push(`Max tokens ${settings.run_max_tokens}`);
+  if (settings.run_max_retries != null) parts.push(`Retries ${settings.run_max_retries}`);
+  Object.entries(settings.run_params || {}).forEach(([name, value]) => parts.push(`${name} ${value}`));
+  return parts.join(' · ');
+}
+
 /** Copy of another node's settings: model and runSettings (run nodes) or reviewSettings + method. */
 export function copiedSettings(source, kind) {
   if (kind === 'score') {
@@ -114,15 +124,18 @@ function modelOptions(credentials, selectedId) {
  * Mounts the settings form for a Generate ('run') or an Optimize ('score') node.
  * get(): {credentialId, model, method?, settings}; save({credentialId, model, method?, settings});
  * others: [{label, node (canvas-state form)}] to copy from; methods: [{id, label}] (score);
- * modelLocked: the model cannot change (the node has run). Returns {refresh, setDisabled}.
+ * modelLocked: the model cannot change (the node has run). collapsible: folds to a one-line summary
+ * (the Generate window), open by itself while the model is missing or something needs fixing.
+ * Returns {refresh, setDisabled}.
  */
-export function mountNodeSettingsForm(container, { kind = 'run', get, save, others = [], methods = [], modelLocked = false }) {
+export function mountNodeSettingsForm(container, { kind = 'run', get, save, others = [], methods = [], modelLocked = false, collapsible = false }) {
   container.classList.add('node-settings-form');
   let credentials = [];
   let specs = [];
   let notes = [];
   let request = 0;
   let disabled = false;
+  let userOpen = null;  // set once the user folds or unfolds it; until then it follows needsAttention
 
   function current() {
     const value = get();
@@ -167,7 +180,7 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
         <select id="${uid}-copy" class="dataset-meta-input node-settings-copy-select"><option value="">Another node…</option>
           ${others.map((o, i) => `<option value="${i}">${escapeHtml(o.label)}</option>`).join('')}</select>
       </div>` : '';
-    container.innerHTML = `
+    const bodyHtml = `
       <div class="defaults-field defaults-field--full">
         <label class="dataset-meta-label" for="${uid}-model">Model</label>
         <select id="${uid}-model" class="dataset-meta-input node-settings-model"${modelLocked ? ' disabled title="This node has run, so its model is fixed. Add a new node to use another model."' : ''}>${modelOptions(credentials, state.credentialId)}</select>
@@ -178,6 +191,19 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
       ${paramsHtml}
       ${notes.map((note) => `<p class="node-settings-note">${escapeHtml(note)}</p>`).join('')}
       ${copyHtml}`;
+    if (collapsible) {
+      const needsAttention = Boolean(status) || /run-detail-param-unsupported/.test(paramsHtml) || notes.length > 0;
+      const open = userOpen ?? needsAttention;
+      const summary = kind === 'run' ? foldedRunSummary(credential ? (credential.model || credential.llm) : state.model, state.settings) : '';
+      container.innerHTML = `
+        <button type="button" class="node-settings-fold" aria-expanded="${open}">
+          <span class="node-settings-fold__chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
+          <span class="node-settings-fold__text">${escapeHtml(summary)}</span>
+        </button>
+        <div class="node-settings-body"${open ? '' : ' hidden'}>${bodyHtml}</div>`;
+    } else {
+      container.innerHTML = bodyHtml;
+    }
     bind();
     if (disabled) setDisabled(true);
   }
@@ -217,6 +243,14 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
   }
 
   function bind() {
+    container.querySelector('.node-settings-fold')?.addEventListener('click', (e) => {
+      const button = e.currentTarget;
+      const body = container.querySelector('.node-settings-body');
+      userOpen = body.hidden;
+      body.hidden = !userOpen;
+      button.setAttribute('aria-expanded', String(userOpen));
+      button.querySelector('.node-settings-fold__chevron').textContent = userOpen ? '▾' : '▸';
+    });
     container.querySelector('.node-settings-model')?.addEventListener('change', (e) => { void changeModel(e.target.value); });
     container.querySelector('.node-settings-method')?.addEventListener('change', (e) => {
       save({ ...current(), method: e.target.value });
@@ -248,6 +282,7 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, othe
   function setDisabled(flag) {
     disabled = flag;
     container.querySelectorAll('input, select, button').forEach((el) => {
+      if (el.classList.contains('node-settings-fold')) return;  // folding stays possible while it runs
       if (el.classList.contains('node-settings-model') && modelLocked) { el.disabled = true; return; }
       el.disabled = flag;
     });
