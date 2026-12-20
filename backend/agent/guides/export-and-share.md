@@ -55,3 +55,15 @@ Others can add a published project to their own account as an independent copy.
 The desktop app keeps projects as local files and runs Process code with the Python chosen in Settings.
 The web version keeps projects on the server in a per-user workspace. Projects can be moved between them
 by exporting and importing the project file.
+
+## The route in the project file
+
+The project file carries the route each Pipeline runs, so it can be run again without outside notes. Its
+canvas state keeps, per Pipeline, the route chosen in the Pipeline tab (`pipelineRoutes`: the pickers'
+choices and the route they select) and the route of its last Run to here (`pipelineLastRuns`, with the
+run's id and time); a project run through `POST /api/pipeline/runs` also keeps that request's route
+(`lastPipelineRun`). Each Pipeline card shows "Last run: <time> · <id>" and says "differs from last run"
+when the chosen route uses steps the last run did not. `GET /api/projects/<id>/run-route` returns these
+routes and a `suggested` `{route, input_dataset_ids}` to pass to `POST /api/pipeline/runs` with the
+project's state. An exported Python project's Generate modules carry the node's `run_params` in
+`MODEL_CONFIG["params"]` and its allowed values in `OUTPUT_SCHEMA`.

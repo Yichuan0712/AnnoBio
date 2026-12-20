@@ -30,6 +30,13 @@ is absent, while keeping the declared field type for non-null values. Numeric ex
 examples of list fields are arrays of strings or numbers, not comma-separated text. Preserve this
 setting and the examples when copying or revising a schema. Field names are unique, ignoring case.
 
+A `str` or `list_str` field can be limited to **allowed values**: `enum` (a fixed list of different
+strings, e.g. `["yes", "no", "unclear"]`) or `enum_from_input` (the name of a Prompt input, else an input
+column, whose cell lists that row's allowed values: a JSON array, or one value per line, else separated
+by `;` or `,`; e.g. each paper's own gene list). The model is asked for those values only (JSON Schema
+`enum`, strict where the provider supports it), and a reply outside them gets one correction turn and then
+fails that row with an error saying which values were allowed. A row whose list is empty fails too.
+
 The creation window expands in three steps: name and description, the prompt text, then Output schema.
 Field editors open inside that window. In an existing Prompt's window, clicking the prompt text edits it
 in place and changes save as you type; a prompt that already has results is locked. **Edit schema** is
@@ -62,6 +69,20 @@ A Generate needs: the Prompt, one input (a Dataset or another step's output), an
 input variable to a column. Its model is picked beside **Create Generate** in the Prompt window, from
 the models whose Test passed in Settings → Credentials; without a pick it takes the default Generate
 model from Settings → Generate when it first runs. A Generate keeps the model it started with, so to
-compare models add one Generate per model. Generate nodes
+compare models add one Generate per model.
+
+A Generate may set its own **generation parameters** (`run_params` on `add_run` / `update`; stored as the
+node's `runSettings.run_params`; `settings_overrides.run_params` in API requests): `temperature`, `seed`,
+`top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repetition_penalty`,
+`reasoning_effort`. They are merged over the model's own values from Settings, the node's value winning,
+so `{"temperature": 0, "seed": 1}` makes replays comparable without changing Settings. A parameter the
+model is known not to take is refused when the run starts (custom endpoints: sent as given; one the
+provider rejects is left out).
+
+Each Generate call's token usage is recorded: the Run result lists `row_usage` (per input row: calls,
+prompt/completion/total tokens, cached tokens when reported, model id) and `usage` (the total), and the
+exact requests are kept (`GET /api/run/requests/<run id>`; Pipeline runs: `usage` / `row_usage` per job,
+`usage` for the run, `GET /api/pipeline/runs/<id>/calls`). Requests never contain the API key; image
+and PDF data in them is replaced by its size and digest. Generate nodes
 process rows concurrently and can be stopped and resumed. The next step reads a Generate's results
 directly; save them to the workspace only to freeze or hand-edit them as a Dataset.
