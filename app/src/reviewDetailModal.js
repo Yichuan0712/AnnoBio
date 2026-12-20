@@ -2083,7 +2083,6 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
               <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab review-detail-tab--active" role="tab" aria-selected="true" aria-controls="review-detail-panel-analysis" id="review-detail-tab-analysis" data-tab="analysis">Issue analysis</button>
               <button type="button" class="btn btn-secondary review-detail-view-switch__btn review-detail-tab" role="tab" aria-selected="false" aria-controls="review-detail-panel-suggestions" id="review-detail-tab-suggestions" data-tab="suggestions">Suggested changes</button>
             </div>
-            <button type="button" class="btn btn-primary review-detail-resume-btn" hidden>Resume</button>
           </div>
           <div class="review-detail-preview-content">
             <div class="review-detail-tab-panels">
@@ -2125,12 +2124,12 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
 
   const promptWrap = overlay.querySelector('.review-detail-prompt-wrap');
   const suggestionsEl = overlay.querySelector('#review-detail-suggestions');
-  const resumeBtn = overlay.querySelector('.review-detail-resume-btn');
   const startBtn = overlay.querySelector('.review-detail-start-btn');
   // Not started yet (created by Optimize prompt): its settings are edited here, then Optimize starts it.
   const notStarted = typeof onStartOptimize === 'function' && !saved
     && !(typeof getIsReviewStreaming === 'function' && getIsReviewStreaming())
     && node?.dataset?.reviewInterrupted !== '1';
+  let awaitingStart = notStarted;
 
   const note = document.createElement('p');
   note.className = 'run-detail-stale-note review-detail-source-note';
@@ -2167,17 +2166,14 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
     buildReviewResultUI(overlay, baseOptions);
   }
 
-  function syncResumeButton(data = (typeof getReviewResult === 'function' ? getReviewResult() : saved)) {
-    if (!resumeBtn) return;
-    const streaming = typeof getIsReviewStreaming === 'function' && getIsReviewStreaming();
-    const resumable = reviewNeedsResume({
-      result: data,
+  // Resume is the Model settings tab's bottom-right button (syncStartButton), not a button of its own.
+  function syncResumeButton() { syncStartButton(); }
+  function isResumable() {
+    return typeof onResumeReview === 'function' && reviewNeedsResume({
+      result: typeof getReviewResult === 'function' ? getReviewResult() : saved,
       interrupted: node?.dataset?.reviewInterrupted === '1',
-      streaming,
+      streaming: isRunning(),
     });
-    resumeBtn.hidden = !resumable || typeof onResumeReview !== 'function';
-    resumeBtn.disabled = false;
-    resumeBtn.textContent = 'Resume';
   }
 
   function onSaveReviewResult(e) {
@@ -2228,19 +2224,6 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
     document.addEventListener('workflow:review-stream-ended', onReviewStreamEnded);
   }
 
-  resumeBtn?.addEventListener('click', async () => {
-    resumeBtn.disabled = true;
-    resumeBtn.textContent = 'Starting…';
-    try {
-      const started = await onResumeReview?.();
-      if (started) resumeBtn.hidden = true;
-      else syncResumeButton();
-      syncStartButton();  // the Model settings button shows Stop while it runs again
-    } catch (_) {
-      syncResumeButton();
-    }
-  });
-  syncResumeButton(saved);
 
   overlay.querySelector('.modal-close').addEventListener('click', close);
   attachModalPaneCycle({
@@ -2263,14 +2246,14 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
 
   // Model settings tab: the settings form, as in the Generate window. Before it starts it is editable and the
   // Optimize button starts it; once started the same form stays, greyed out, and the button stays too:
-  // Stop while it runs, then "Optimize again" (disabled: a new Optimize is made from the Evaluate window).
+  // Stop while it runs, Resume if it was interrupted, then "Optimize again" (disabled: a new Optimize is made
+  // from the Evaluate window).
   let settingsForm = null;
-  let awaitingStart = notStarted;
   const startRow = overlay.querySelector('.review-detail-start-row');
   const formHost = overlay.querySelector('.review-detail-model-form');
   const modelNote = overlay.querySelector('.review-detail-model-note');
   const analysisTab = overlay.querySelector('#review-detail-tab-analysis');
-  const isRunning = () => typeof getIsReviewStreaming === 'function' && getIsReviewStreaming();
+  function isRunning() { return typeof getIsReviewStreaming === 'function' && getIsReviewStreaming(); }
   // Shown on the Model settings tab only. Decide from the tab clicked, not from overlay.dataset (the tab
   // switcher may not have updated it yet: with a real click, microtasks run between listeners).
   function syncStartRow(tab = overlay.dataset.reviewRightTab) {
@@ -2291,6 +2274,8 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
       setButton('Optimize', { primary: true, disabled: !hasModel, title: hasModel ? '' : 'Choose a model first' });
     } else if (isRunning()) {
       setButton('Stop', { danger: true });
+    } else if (isResumable()) {
+      setButton('Resume', { primary: true, title: 'Continue this Optimize where it stopped.' });
     } else {
       setButton('Optimize again', { disabled: true, title: 'To optimize again, click Optimize prompt in the Evaluate window: it creates a new Optimize.' });
     }
@@ -2326,6 +2311,12 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
     if (!awaitingStart) form.setDisabled(true);
   });
   startBtn.addEventListener('click', async () => {
+    if (!awaitingStart && isResumable()) {
+      setButton('Starting…', { primary: true, disabled: true });
+      try { await onResumeReview(); } catch (_) {}
+      if (overlay.isConnected) syncStartButton();
+      return;
+    }
     if (!awaitingStart) {
       if (!isRunning()) return;
       // Stop: the window learns it ended from workflow:review-stream-ended.
