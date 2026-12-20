@@ -2293,10 +2293,12 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
   // The Optimize button (bottom right, like the Generate window's Run): only on the Model settings tab of an
   // Optimize that has not started.
   const startRow = overlay.querySelector('.review-detail-start-row');
-  function syncStartRow() {
-    startRow.hidden = !awaitingStart || overlay.dataset.reviewRightTab !== 'model';
+  function syncStartRow(tab = overlay.dataset.reviewRightTab) {
+    startRow.hidden = !awaitingStart || tab !== 'model';
   }
-  overlay.querySelectorAll('.review-detail-right-tabs .review-detail-tab').forEach((btn) => btn.addEventListener('click', () => queueMicrotask(syncStartRow)));
+  // Decide from the tab clicked, not from overlay.dataset (the tab switcher may not have updated it yet:
+  // with a real click, microtasks run between listeners, so reading it here lagged one click behind).
+  overlay.querySelectorAll('.review-detail-right-tabs .review-detail-tab').forEach((btn) => btn.addEventListener('click', () => syncStartRow(btn.dataset.tab)));
   function syncStartButton() {
     const hasModel = Boolean(String(node?.dataset?.reviewCredentialId || '').trim());
     startBtn.disabled = !hasModel;
