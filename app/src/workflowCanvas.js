@@ -83,6 +83,7 @@ import { outputFieldLimits } from './runInputBuilder.js';
 import { addUsage, cleanUsage, readUsage } from './runUsage.js';
 import { applyNodeSettings, migrationNoticeText } from './nodeSettingsMigration.js';
 import { openNodeSettings, setNodeSettingsContext } from './nodeSettingsBinding.js';
+import { applyCredentialUpdates, mappedNodeUpdates, missingCredentials, openCredentialMappingDialog } from './nodeCredentialMapping.js';
 import { createWorkspacePanels } from './workspacePanels.js';
 import { setLogPanelAvailable, subscribeAppErrors } from './appErrors.js';
 import { mountBackendLogPanel } from './backendLogPanel.js';
@@ -5263,7 +5264,8 @@ export function buildWorkflowCanvas(root, options = {}) {
     };
   }
 
-  function loadCanvasState(state) {
+  /** `opened`: a project being opened or imported (not undo/redo): old settings move into the nodes, missing credentials are mapped. */
+  function loadCanvasState(state, { opened = false } = {}) {
     const list = state?.nodes;
     if (!Array.isArray(list)) return;
     closeNodeContextMenu?.();
@@ -5542,7 +5544,10 @@ export function buildWorkflowCanvas(root, options = {}) {
     root.querySelector('.pipeline-overview-overlay')?.refreshPipelineOverview?.();
     scheduleProcessOutputSync();
     knownPromptRuns = promptRunIds();
-    if (nodeSettingsVersion !== 1) void migrateNodeSettings();
+    if (opened) {
+      projectsOpened += 1;
+      void migrateNodeSettings().then(() => mapNodeCredentials());
+    }
   }
 
   function setOnCanvasChange(fn) {
@@ -6415,6 +6420,32 @@ export function buildWorkflowCanvas(root, options = {}) {
    * An older project (no nodeSettingsVersion): its Generate and Score nodes get the Settings values they
    * used to read, where they have none (backend node_settings.migrate_state), and a notice lists them once.
    */
+  /*
+   * Nodes using a credential this computer does not have: the mapping window (nodeCredentialMapping.js).
+   * After the migration notice, if there was one; skipped if the canvas changed meanwhile.
+   */
+  let projectsOpened = 0;
+  async function mapNodeCredentials() {
+    const project = projectsOpened;
+    try {
+      const credentials = await fetch(`${BACKEND_API_BASE}/api/credentials`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+      if (!Array.isArray(credentials) || project !== projectsOpened) return;
+      const missing = missingCredentials(getCanvasState(), credentials);
+      if (!missing.length) return;
+      while (document.querySelector('.modal-overlay--alert') && project === projectsOpened) await new Promise((r) => setTimeout(r, 200));
+      if (project !== projectsOpened) return;
+      const result = await openCredentialMappingDialog(missing, credentials);
+      if (project !== projectsOpened) return;
+      // Only nodes that still use the missing credential (the user may have changed one meanwhile).
+      const updates = mappedNodeUpdates(missing, result?.choices || {}, credentials);
+      const stillMissing = new Set(missingCredentials(getCanvasState(), credentials).flatMap((entry) => entry.nodes.map((n) => n.nodeId)));
+      applyCredentialUpdates(Object.fromEntries(Object.entries(updates).filter(([nodeId]) => stillMissing.has(nodeId))), getNodeById);
+      document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
+    } catch (error) {
+      console.warn('Could not check the nodes\' credentials:', error);
+    }
+  }
+
   async function migrateNodeSettings() {
     if (nodeSettingsVersion === 1) return;
     const revision = historyRevision;

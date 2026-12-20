@@ -161,13 +161,13 @@ export async function initializeApp({ onStartupStatus = () => {} } = {}) {
       canvasAPI.setHistorySession(historySession);
       try {
         const opened = await historySession.open(projectId, state);
-        canvasAPI.loadCanvasState(opened.state);
+        canvasAPI.loadCanvasState(opened.state, { opened: true });
         await syncHistory(projectId);
         await canvasAPI.recoverHistoryJobs();
       } catch (error) {
         historySession = null;
         canvasAPI.setHistorySession(null);
-        canvasAPI.loadCanvasState(state);
+        canvasAPI.loadCanvasState(state, { opened: true });
         showAlert(`History could not be loaded: ${error?.message || error}`, { title: 'Project history' });
       }
       // Pipeline History attaches only now, so it never acts on the previous project's canvas.

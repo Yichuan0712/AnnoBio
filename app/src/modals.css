@@ -9545,3 +9545,7 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .modal-panel--node-settings .modal-body { overflow: auto; }
 .modal-panel--node-settings .modal-footer-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 .run-plan-dialog__settings { color: var(--text); }
+.credential-mapping-rows { display: flex; flex-direction: column; gap: 12px; }
+.credential-mapping-row .dataset-meta-input { width: 100%; box-sizing: border-box; }
+.credential-mapping-nodes { display: block; font-weight: 400; font-size: 12px; color: var(--text-muted); }
+.modal-overlay--credential-mapping .modal-footer-actions { gap: 8px; }
