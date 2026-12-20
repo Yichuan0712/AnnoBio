@@ -79,6 +79,7 @@ from llm import (
     supported_run_params as llm_supported_run_params,
     structured_modes as llm_structured_modes,
 )
+import llm_usage
 from model_params import param_fields, validate_run_params
 from model_settings import clean_model_settings, settings_for_model, validate_model_settings, with_node_overrides
 from pipeline_export import PipelineExportError, build_pipeline_archive
@@ -153,6 +154,8 @@ async def _reconfigure_stdio_after_uvicorn() -> None:
 from data_dir import DATA_DIR  # backend/data, or ANNOBIO_DATA_DIR in installed desktop builds
 CREDENTIALS_FILE = DATA_DIR / "credentials.json"
 RUN_JOBS_FILE = DATA_DIR / "run_jobs.json"
+# One JSONL file per Run job: each input row's model calls with the request as sent (llm_usage.py).
+RUN_REQUESTS_DIR = DATA_DIR / "run_requests"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 PUBMED_JOBS_FILE = DATA_DIR / "pubmed_jobs.json"
 CLINICALTRIALS_JOBS_FILE = DATA_DIR / "clinicaltrials_jobs.json"
@@ -1849,7 +1852,36 @@ def _do_run_work(
         run_max_retries = min(5, max(0, int(run_settings.get("run_max_retries", 0))))
         run_concurrency = min(10, max(1, int(run_settings.get("run_concurrency", 4) or 4)))
 
+        usage_by_input: dict[int, dict] = {}
+        requests_lock = threading.Lock()
+
+        def record_calls(row_index: int, calls: list[dict]) -> None:
+            """Keep the row's token usage with the job and append its requests to the job's file."""
+            if not calls:
+                return
+            with requests_lock:
+                usage_by_input[row_index] = llm_usage.sum_usage(calls)
+                try:
+                    RUN_REQUESTS_DIR.mkdir(parents=True, exist_ok=True)
+                    with (RUN_REQUESTS_DIR / f"{run_id}.jsonl").open("a", encoding="utf-8") as handle:
+                        handle.write(json.dumps({"input_row_index": row_index, "calls": calls},
+                                                ensure_ascii=False, default=str) + "\n")
+                except OSError as e:
+                    _safe_print(f"[Run] could not save the requests of row {row_index}: {e}", file=sys.stderr)
+
+        def usage_fields() -> dict:
+            with requests_lock:
+                rows = [{"input_row_index": i, **usage_by_input[i]} for i in sorted(usage_by_input)]
+            return {"row_usage": rows, "usage": llm_usage.sum_usage(rows)}
+
         def process_one(row_index: int, prompt) -> tuple[int, list[dict]]:
+            calls: list[dict] = []
+            try:
+                return _process_one(row_index, prompt, calls)
+            finally:
+                record_calls(row_index, calls)
+
+        def _process_one(row_index: int, prompt, calls: list[dict]) -> tuple[int, list[dict]]:
             with _run_jobs_lock:
                 if run_id in _run_cancelled:
                     return (row_index, [{"input_row_index": row_index, "output": None, "error": "Cancelled"}])
@@ -1885,6 +1917,8 @@ def _do_run_work(
                         return_debug=True,
                         params=run_params,
                     )
+                    if isinstance(debug, dict):
+                        calls.extend(debug.get("calls") or [])
                     with _run_print_lock:
                         _safe_print(_HL + _SEP + _R)
                         _safe_print(
@@ -1927,6 +1961,7 @@ def _do_run_work(
                         items.append({"input_row_index": row_index, "output": out, "error": None})
                     break
                 except Exception as e:
+                    calls.extend(getattr(e, "llm_calls", None) or [])
                     err_msg = str(e)
                 if attempt < run_max_retries:
                     _safe_print(_HL + f"[Run] Row {row_index} error, retry {attempt + 1}/{run_max_retries}: {err_msg}" + _R + "\n")
@@ -1962,9 +1997,11 @@ def _do_run_work(
                     for r in items_i:
                         merged.append({"row_index": len(merged), "input_row_index": i, "output": r["output"], "error": r["error"]})
             completed = max_contiguous
+            usage = usage_fields()
             with _run_jobs_lock:
                 _run_jobs[run_id]["results"] = merged
                 _run_jobs[run_id]["completed"] = completed
+                _run_jobs[run_id].update(usage)
             _persist_run_jobs()
 
         # Up to run_concurrency rows in flight per run job. Separate run jobs (e.g. different nodes) may still run at once.
@@ -2006,6 +2043,7 @@ def _do_run_work(
                 "run_node_id": nid,
                 "completed": completed,
                 "total": total,
+                **usage_fields(),
             }
         _persist_run_jobs()
     except Exception as e:
@@ -2073,6 +2111,8 @@ def get_run_result(run_id: str):
         results = (job.get("results") or [])[:]
         output_fields = job.get("output_fields") or []
         job_error = job.get("error")
+        # Token usage per input row and in total (absent on jobs from before it was recorded).
+        usage = {key: job[key] for key in ("usage", "row_usage") if key in job}
     if status == "running":
         from fastapi.responses import JSONResponse
         return JSONResponse(
@@ -2083,6 +2123,7 @@ def get_run_result(run_id: str):
                 "total": total,
                 "results": results,
                 "output_fields": output_fields,
+                **usage,
             },
         )
     if status == "cancelled":
@@ -2093,16 +2134,51 @@ def get_run_result(run_id: str):
             "completed": completed,
             "total": total,
             "error": job_error,
+            **usage,
         }
     if job_error:
-        return {"status": "done", "error": job_error, "results": None, "output_fields": None}
+        return {"status": "done", "error": job_error, "results": None, "output_fields": None, **usage}
     return {
         "status": "done",
         "results": results,
         "output_fields": output_fields,
         "completed": completed,
         "total": total,
+        **usage,
     }
+
+
+@app.get("/api/run/requests/{run_id}")
+def get_run_requests(run_id: str, include_requests: bool = True):
+    """Each input row's model calls for a Run job, retries and correction turns included: model, token
+    usage and (include_requests) the request as sent -- messages, max_tokens, response_format or tools,
+    generation parameters; never the key, endpoint or headers; inline image/PDF data replaced by size
+    and digest."""
+    try:
+        uuid.UUID(run_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Run not found")
+    with _run_jobs_lock:
+        known = run_id in _run_jobs
+    path = RUN_REQUESTS_DIR / f"{run_id}.jsonl"
+    if not known and not path.exists():
+        raise HTTPException(status_code=404, detail="Run not found")
+    rows = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not include_requests:
+            record["calls"] = llm_usage.without_requests(record.get("calls"))
+        rows.append(record)
+    rows.sort(key=lambda record: record.get("input_row_index", 0))
+    return {"run_id": run_id, "rows": rows,
+            "usage": llm_usage.sum_usage(call for record in rows for call in record.get("calls") or [])}
 
 
 @app.get("/api/review/methods")

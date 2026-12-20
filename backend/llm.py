@@ -19,6 +19,7 @@ from litellm import completion
 from litellm.utils import type_to_response_format_param
 
 import llm_structured as structured
+import llm_usage
 from safe_stdio import safe_print
 
 # ANSI: bold yellow for step names (match main.py)
@@ -596,6 +597,8 @@ def _structured_call(
         provider=provider, model=model, api_key=api_key, base_url=base_url, max_tokens=max_tokens,
     )
     key = structured_mode_key(provider, model, base_url)
+    # One record per completion that returned (llm_usage.py): its token usage and the request as sent.
+    calls: list[dict] = []
 
     def send(request: dict) -> Any:
         while True:
@@ -605,7 +608,7 @@ def _structured_call(
             kwargs = {**base_kwargs, **sent, **request, "messages": _normalize_messages(request["messages"])}
             _refuse_dropped_attachments(kwargs)
             try:
-                return _retry_invoke(lambda: completion(**kwargs), max_retries=max_retries)
+                response = _retry_invoke(lambda: completion(**kwargs), max_retries=max_retries)
             except Exception as e:
                 name = _rejected_param(e, sent)
                 if name is None:
@@ -613,18 +616,35 @@ def _structured_call(
                 with _rejected_params_lock:
                     _rejected_params.setdefault(key, set()).add(name)
                 safe_print(_HL + f"[LLM] {key[1]} does not take {name}; left out from now on: " + _R + str(e)[:300], flush=True)
+                continue
+            try:
+                calls.append(llm_usage.call_record(kwargs, response, sent))
+            except Exception:  # bookkeeping must never fail a call that succeeded
+                pass
+            return response
 
     schema = type_to_response_format_param(response_model)["json_schema"]["schema"]
     array_key = "rows" if return_shape == "table" else None
-    return structured.run(
-        send,
-        messages=[{"role": "user", "content": prompt}],
-        schema=schema,
-        validate=_response_validator(response_model, schema, array_key),
-        start_mode=structured_mode,
-        array_key=array_key,
-        max_tokens=max_tokens,
-    )
+    try:
+        result = structured.run(
+            send,
+            messages=[{"role": "user", "content": prompt}],
+            schema=schema,
+            validate=_response_validator(response_model, schema, array_key),
+            start_mode=structured_mode,
+            array_key=array_key,
+            max_tokens=max_tokens,
+        )
+    except Exception as e:
+        # The calls already made were billed even though this one failed (a reply that did not
+        # validate, or was cut off): callers read them from the exception.
+        try:
+            e.llm_calls = list(calls)
+        except Exception:
+            pass
+        raise
+    result["calls"] = calls
+    return result
 
 
 def run_structured(
@@ -651,6 +671,9 @@ def run_structured(
     that only ask for the schema in the prompt (json_object, prompt).
     params: generation parameters (model_params.py) sent with every call; one the provider rejects is
     left out of this model's calls from then on.
+    With return_debug, debug["calls"] lists each completion sent (llm_usage.call_record: model, token
+    usage, request without credentials) and debug["usage"] sums them. When the call raises after some
+    completions returned, the exception carries those records as `llm_calls`.
     """
     key = structured_mode_key(provider, model, base_url)
     result = _structured_call(
@@ -680,6 +703,9 @@ def run_structured(
         "tried": result["tried"],
         "raw_response": _debug_jsonable(result["response"]),
         "raw_text": result["raw_text"],
+        # Every completion this call made (correction turns included): usage, model and request.
+        "calls": result.get("calls") or [],
+        "usage": llm_usage.sum_usage(result.get("calls") or []),
     }
     return (out, used_fallback, debug)
 

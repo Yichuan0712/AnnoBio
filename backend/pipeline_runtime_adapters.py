@@ -15,6 +15,7 @@ if __package__:
     from .asset_store import resolve_content
     from .llm import run_structured as llm_run_structured
     from .process_df_exec import run_process_df_code
+    from .llm_usage import sum_usage
     from .run_output_schema import (
         build_output_model,
         build_table_output_model,
@@ -26,6 +27,7 @@ else:
     from asset_store import resolve_content
     from llm import run_structured as llm_run_structured
     from process_df_exec import run_process_df_code
+    from llm_usage import sum_usage
     from run_output_schema import (
         build_output_model,
         build_table_output_model,
@@ -138,8 +140,13 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
                     invoke: Callable[..., tuple[Any, bool, dict]] = llm_run_structured,
                     progress_callback: Callable[[int, int], None] | None = None,
                     row_checkpoints: dict[int | str, dict] | None = None,
-                    row_callback: Callable[[int, list[dict], str | None], None] | None = None) -> dict:
-    """Execute all rows for one compiled LLM job and materialize the canvas result-table shape."""
+                    row_callback: Callable[[int, list[dict], str | None], None] | None = None,
+                    call_callback: Callable[[int, list[dict]], None] | None = None) -> dict:
+    """Execute all rows for one compiled LLM job and materialize the canvas result-table shape.
+
+    Each input row's model calls (llm_usage.py records: model, token usage, request) go to
+    call_callback(index, calls) as the row finishes, retries and failed attempts included; the result's
+    "usage" has their per-row and job totals (without the requests)."""
     table = normalize_table(table)
     config = job["config"]
     schema = config["output_schema"]
@@ -182,7 +189,7 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
         if progress_callback:
             progress_callback(0, 0)
         return {"table": {"headers": headers, "column_types": ["text"] * len(headers),
-                           "row_ids": [], "rows": []}, "errors": []}
+                           "row_ids": [], "rows": []}, "errors": [], "usage": {"rows": [], "total": sum_usage([])}}
 
     records = _records(table)
     provider = str(credential.get("provider") or "")
@@ -196,6 +203,8 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     max_tokens = int(settings.get("run_max_tokens") or 8192)
     params = dict(settings.get("run_params") or {})
     extra = {"params": params} if params else {}
+    row_usage: dict[int, dict] = {}
+    usage_lock = threading.Lock()
 
     def lookup(row: dict[str, Any]):
         def cell(source: str, _key: str = ""):
@@ -209,6 +218,7 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
         index, row = item
         if cancel_event.is_set():
             return index, [], "Cancelled"
+        calls: list[dict] = []
         try:
             values = {name: row.get(column) for name, column in mapping.items()}
             prompt = compile_prompt_content(template, values, project_session_id)
@@ -218,11 +228,13 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
                 if cancel_event.is_set():
                     return index, [], "Cancelled"
                 try:
-                    output, _, _ = invoke(
+                    output, _, debug = invoke(
                         provider=provider, model=model, api_key=api_key, base_url=base_url,
                         prompt=prompt, response_model=row_model, max_tokens=max_tokens,
                         return_shape=return_shape, return_debug=True, **extra,
                     )
+                    if isinstance(debug, dict):
+                        calls.extend(debug.get("calls") or [])
                     if return_shape == "table" and isinstance(output, dict) and "rows" in output:
                         output = output["rows"]
                     if run_structured_output_is_empty(output, return_shape, output_fields):
@@ -230,12 +242,19 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
                     values_out = output if isinstance(output, list) else [output]
                     return index, [value for value in values_out if isinstance(value, dict)], None
                 except Exception as exc:  # retry is deliberately per input row
+                    calls.extend(getattr(exc, "llm_calls", None) or [])
                     last_error = exc
                     if attempt == retries:
                         raise
             raise last_error or RuntimeError("Unknown model error")
         except Exception as exc:
             return index, [], str(exc)
+        finally:
+            if calls:
+                with usage_lock:
+                    row_usage[index] = sum_usage(calls)
+                if call_callback:
+                    call_callback(index, calls)
 
     outcomes: list[tuple[int, list[dict], str | None] | None] = [None] * len(records)
     completed = 0
@@ -278,6 +297,8 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
             materialized.append(result_row)
     result = {"headers": headers, "column_types": ["text"] * len(headers),
               "row_ids": list(range(1, len(materialized) + 1)), "rows": materialized}
+    usage = {"rows": [{"input_row_index": index, **row_usage[index]} for index in sorted(row_usage)],
+             "total": sum_usage(row_usage.values())}
     if cancel_event.is_set():
         raise PipelineJobCancelled("Cancelled", partial_table=result)
     # A row that errors is a row, not the job. Every row -- failed ones included, with the error
@@ -286,7 +307,7 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     # generic handler, blocked every downstream job. Return it instead, so the rows that succeeded
     # reach the rest of the pipeline. The caller is responsible for recording these errors: a
     # silently dropped failed row would be worse than the block this replaces.
-    return {"table": result, "errors": errors}
+    return {"table": result, "errors": errors, "usage": usage}
 
 
 def execute_process_job(job: dict, tables_by_alias: dict[str, dict], python_path: str,

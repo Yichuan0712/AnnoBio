@@ -10,6 +10,7 @@ from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import uuid
 from typing import Any, Callable
 
 if __package__:
+    from .llm_usage import sum_usage, without_requests
     from .model_settings import settings_for_model
     from .pipeline_compile import compile_pipeline
     from .pipeline_runtime_adapters import (
@@ -33,6 +35,7 @@ if __package__:
         normalize_table,
     )
 else:
+    from llm_usage import sum_usage, without_requests
     from model_settings import settings_for_model
     from pipeline_compile import compile_pipeline
     from pipeline_runtime_adapters import (
@@ -111,6 +114,15 @@ class PipelineRunNotFound(KeyError):
 
 class PipelineRunConflict(RuntimeError):
     pass
+
+
+def _accepts_kwarg(function: Callable, name: str) -> bool:
+    """Whether function takes keyword `name` (adapters written before it was added do not)."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
 
 def _apply_model_settings(job: dict, settings: dict, credential_id: str, node_overrides: Any) -> None:
@@ -200,6 +212,55 @@ class PipelineRunner:
     def _row_checkpoint_file(self, project_id: str, run_id: str, job_id: str) -> Path:
         name = hashlib.sha256(job_id.encode("utf-8")).hexdigest()
         return self._run_dir(project_id, run_id) / "row_checkpoints" / f"{name}.jsonl"
+
+    def _calls_file(self, project_id: str, run_id: str, job_id: str) -> Path:
+        """One line per input row an attempt ran: its model calls (llm_usage.py), requests included."""
+        name = hashlib.sha256(job_id.encode("utf-8")).hexdigest()
+        return self._run_dir(project_id, run_id) / "calls" / f"{name}.jsonl"
+
+    def _read_calls(self, project_id: str, run_id: str, job_id: str) -> list[dict]:
+        try:
+            lines = self._calls_file(project_id, run_id, job_id).read_bytes().splitlines()
+        except OSError:
+            return []
+        records = []
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue  # a torn last line
+            if isinstance(record, dict):
+                records.append(record)
+        return records
+
+    def _job_usage(self, project_id: str, run_id: str, job_id: str) -> dict:
+        """{usage, row_usage} over every attempt of a job: each call made was billed."""
+        rows: dict[int, list[dict]] = {}
+        for record in self._read_calls(project_id, run_id, job_id):
+            if isinstance(record.get("index"), int):
+                rows.setdefault(record["index"], []).extend(record.get("calls") or [])
+        row_usage = [{"input_row_index": index, **sum_usage(calls)} for index, calls in sorted(rows.items())]
+        return {"usage": sum_usage(row_usage), "row_usage": row_usage}
+
+    def calls(self, project_id: str, run_id: str, job_id: str | None = None, *,
+              include_requests: bool = True) -> dict:
+        """The model calls of a run's Generate jobs, per input row and attempt: model, token usage and,
+        with include_requests, the request as sent (no credentials; inline file data elided)."""
+        with self._lock:
+            run = self._load_run(project_id, run_id)
+        jobs = []
+        for state in run.get("jobs") or []:
+            if state.get("type") != "llm" or (job_id and state.get("job_id") != job_id):
+                continue
+            records = self._read_calls(project_id, run_id, state["job_id"])
+            if not include_requests:
+                records = [{**record, "calls": without_requests(record.get("calls"))} for record in records]
+            jobs.append({"job_id": state["job_id"], "usage": sum_usage(
+                call for record in records for call in record.get("calls") or []), "rows": records})
+        if job_id and not jobs:
+            raise PipelineRunNotFound(job_id)
+        return {"run_id": run_id, "project_id": run["project_id"], "jobs": jobs,
+                "usage": sum_usage(job["usage"] for job in jobs)}
 
     def _save_run(self, run: dict) -> None:
         # An active run always has a marker, so startup only has to look at active runs: the marker
@@ -627,6 +688,11 @@ class PipelineRunner:
                         if not credential:
                             raise PipelineJobError(f'Credential "{credential_id}" was not found.')
                         credential = {**credential, **(run.get("execution_models", {}).get(job["id"]) or {})}
+                        extra = {}
+                        if _accepts_kwarg(self.llm_adapter, "call_callback"):
+                            extra["call_callback"] = lambda index, calls: self._record_calls(
+                                project_id, run_id, job["id"], attempt_token, index, calls,
+                            )
                         result = self.llm_adapter(
                             job, inputs["data"], credential, run.get("project_session_id"), cancel_event,
                             progress_callback=lambda completed, total: self._set_job_progress(
@@ -636,6 +702,7 @@ class PipelineRunner:
                             row_callback=lambda index, outputs, error: self._checkpoint_llm_row(
                                 project_id, run_id, job["id"], attempt_token, index, outputs, error,
                             ),
+                            **extra,
                         )
                         output_tables = {"result": result["table"]}
                         row_errors = list(result.get("errors") or [])
@@ -669,6 +736,8 @@ class PipelineRunner:
                                       "error": row_error_summary(row_errors), "row_errors": row_errors,
                                       "attempt_token": None,
                                       **self._end_attempt(run_id, job["id"], attempt_token)})
+                        if job["type"] == "llm":
+                            state.update(self._job_usage(project_id, run_id, job["id"]))
                         self._save_run(run)  # checkpoint only after every artifact has been committed
                 except PipelineJobCancelled as exc:
                     self._finish_job_error(project_id, run_id, job, exc, "cancelled", attempt_token)
@@ -727,6 +796,8 @@ class PipelineRunner:
                         state["artifacts"].append(record["artifact_id"])
             state.update({"status": status, "finished_at": _now(), "error": str(exc),
                           "attempt_token": None, **progress})
+            if job.get("type") == "llm":
+                state.update(self._job_usage(project_id, run_id, job["id"]))
             self._save_run(run)
 
     def _end_attempt(self, run_id: str, job_id: str, attempt_token: str) -> dict:
@@ -760,6 +831,19 @@ class PipelineRunner:
                 "status": "cancelled" if cancelled else ("failed" if error else "succeeded"),
                 "outputs": outputs, "error": error,
             })
+
+    def _record_calls(self, project_id: str, run_id: str, job_id: str, attempt_token: str,
+                      index: int, calls: list[dict]) -> None:
+        """Append one input row's model calls; kept even for an attempt that later ends, since they were billed."""
+        with self._lock:
+            attempt = self._attempts.get((run_id, job_id))
+            live = attempt if attempt and attempt["token"] == attempt_token else None
+            _append_line(self._calls_file(project_id, run_id, job_id), {
+                "index": int(index), "attempt_token": attempt_token,
+                "fingerprint": live["fingerprint"] if live else None, "calls": calls,
+            })
+            if live is not None:
+                live.setdefault("usage", []).append(sum_usage(calls))
 
     @staticmethod
     def _block_pending(run: dict, reason: str) -> None:
@@ -911,6 +995,8 @@ class PipelineRunner:
                 attempt = self._attempts.get((run["run_id"], state.get("job_id")))
                 if attempt and attempt["token"] == state.get("attempt_token"):
                     state["completed"], state["total"] = attempt["completed"], attempt["total"]
+                    if attempt.get("usage"):  # this attempt's calls so far; the full total is set when it ends
+                        state["usage"] = sum_usage(attempt["usage"])
             return self.public_status(run)
 
     def results(self, project_id: str, run_id: str, logical_id: str | None = None,
@@ -944,6 +1030,8 @@ class PipelineRunner:
             "artifacts": artifacts, "outputs": list((run.get("spec") or {}).get("outputs") or []),
             "plan": deepcopy(run.get("plan") or {}),
             "diagnostics": deepcopy(run.get("diagnostics") or []),
+            # Token usage of every Generate job's model calls (each job also has usage and row_usage).
+            "usage": sum_usage(state["usage"] for state in (run.get("jobs") or []) if isinstance(state.get("usage"), dict)),
         }
 
     def _mark_abandoned_runs_interrupted(self) -> None:
