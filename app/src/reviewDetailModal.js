@@ -2311,7 +2311,19 @@ export function openReviewDetailModal({ node, getPayload, getReviewResult, updat
     const formHost = overlay.querySelector('.review-detail-model-form');
     formHost.hidden = false;
     overlay.querySelector('#review-detail-model-settings').hidden = true;
-    void mountNodeSettings(formHost, node, { modelLocked: false, onChange: syncStartButton })
+    // The first tab is named after the chosen method's stage ("Issue analysis" for AnnoBio Optimizer,
+    // "Evolve" for GEPA, ...), as it is once results arrive (updateAnalysisTabLabel), and follows a change.
+    const analysisTab = overlay.querySelector('#review-detail-tab-analysis');
+    const methodsReady = fetch(`${BACKEND_API_BASE}/api/review/methods`)
+      .then((res) => (res.ok ? res.json() : null)).then((data) => data?.methods || []).catch(() => []);
+    const labelAnalysisTab = async () => {
+      const methodId = String(node?.dataset?.reviewMethodId || '').trim();
+      const stages = (await methodsReady).find((m) => m.id === methodId)?.stages || [];
+      const stage = stages.length >= 2 ? stages[stages.length - 2] : stages[0];
+      if (analysisTab && awaitingStart) analysisTab.textContent = String(stage?.label || '').trim() || 'Issue analysis';
+    };
+    void labelAnalysisTab();
+    void mountNodeSettings(formHost, node, { modelLocked: false, onChange: () => { syncStartButton(); void labelAnalysisTab(); } })
       .then((form) => { settingsForm = form; });
     startBtn.addEventListener('click', async () => {
       if (settingsForm && settingsForm.read() === null) { overlay.querySelector('#review-detail-tab-model')?.click(); return; }
