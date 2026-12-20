@@ -91,36 +91,59 @@ test('a proposal is planned with the tested models and the Evaluate table from t
   }
 });
 
-test('a review job takes a tested model like the picker beside Optimize prompt; resume keeps its own', async () => {
+test('a review job saves its model, method and settings on the new Optimize; an unstarted Optimize starts with its own', async () => {
   const previous = globalThis.fetch;
   globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => (String(url).endsWith('/api/settings')
-    ? { default_review_credential_id: 'fast' } : { models: [] }) });  // not read: no Settings default
+    ? { default_review_credential_id: 'fast', default_review_method: 'ape', review_max_tokens: 9000 } : { models: [] }) });
   try {
     const state = canvas();
     let created = null;
+    let started = '';
     const env = { getCanvasState: () => state, extractInputFields, credentialsById,
       getScoreComparisonRows: async () => [{ input_row_index: 0, matched: false }],
       inspectNode: async (id, options) => inspectWorkflowNode(state, id, { extractInputFields, ...options }),
-      createAndRunReviewNode: async (args) => { created = args; return { reviewNodeId: 'missing' }; } };
-    const preview = await previewRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'strong' }] }, env);
+      createAndRunReviewNode: async (args) => { created = args; return { reviewNodeId: 'missing' }; },
+      startReviewNode: async (id) => { started = id; return { reviewNodeId: id }; } };
+    const job = { kind: 'review', score: 's', model: 'strong', method: 'gepa', settings: { gepa_max_iterations: 9 } };
+    const preview = await previewRunRequest({ jobs: [job] }, env);
     assert.equal(preview.ok, true, preview.error);
-    assert.match(preview.items[0].lines.join('\n'), /Model: openrouter \/ strong-model/);
-    await executeRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'strong' }] }, env);
+    const lines = preview.items[0].lines.join('\n');
+    assert.match(lines, /Model: openrouter \/ strong-model/);
+    assert.match(lines, /Settings: method gepa · Max tokens 9000 · Max failed inputs per Optimize 30 · GEPA max iterations 9/);
+    const run = await executeRunRequest({ jobs: [job] }, env);
     assert.equal(created.reviewCredentialId, 'strong');
+    assert.equal(created.reviewMethodId, 'gepa');
+    assert.equal(created.reviewSettings.gepa_max_iterations, 9);
+    assert.equal(created.reviewSettings.review_max_tokens, 9000);  // the rest as Optimize prompt prefills
+    assert.match(run.results.join('\n'), /Settings: method gepa/);
+    // Without model or method: no Settings model (two are tested), Settings' method.
     created = null;
     const none = await executeRunRequest({ jobs: [{ kind: 'review', score: 's' }] }, env);
     assert.equal(created, null, 'no Optimize model: the Settings default is not used');
     assert.equal(none.status, 'failed');
-    state.nodes.find((node) => node.nodeId === 's').reviewCredentialId = 'fast';
-    await executeRunRequest({ jobs: [{ kind: 'review', score: 's' }] }, env);
-    assert.equal(created.reviewCredentialId, '');  // the Evaluate's own model is used as it is
+    assert.match(none.error, /Pass model/);
+    const defaults = await previewRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'fast' }] }, env);
+    assert.match(defaults.items[0].lines.join('\n'), /Settings: method ape · Max tokens 9000 · APE rounds 1/);
     const untested = await previewRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'broken' }] }, env);
     assert.match(untested.error, /not a tested model/);
-    state.nodes.push({ type: 'promptReview', nodeId: 'rev', reviewInterrupted: true, evaluateRecordId: 'evaluation-1',
+    const badSetting = await previewRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'fast', settings: { temperature: 1 } }] }, env);
+    assert.match(badSetting.error, /settings cannot set temperature/);
+    // An Optimize created by Optimize prompt and not started: it starts with its own settings.
+    state.nodes.push({ type: 'promptReview', nodeId: 'new', reviewCredentialId: 'fast', reviewMethodId: 'textgrad',
+      reviewSettings: JSON.stringify({ textgrad_num_steps: 3 }), evaluateRecordId: 'evaluation-1', evaluateNodeId: 's' });
+    state.connections.push({ type: 'score-to-prompt-review', fromId: 's', toId: 'new' });
+    const own = await previewRunRequest({ jobs: [{ kind: 'review', review: 'new' }] }, env);
+    assert.equal(own.ok, true, own.error);
+    assert.match(own.items[0].lines.join('\n'), /Starts Optimize[\s\S]*Model: openrouter \/ fast-model[\s\S]*Settings: method textgrad · TextGrad steps 3/);
+    await executeRunRequest({ jobs: [{ kind: 'review', review: 'new' }] }, env);
+    assert.equal(started, 'new');
+    assert.match((await previewRunRequest({ jobs: [{ kind: 'review', review: 'new', model: 'strong' }] }, env)).error, /change them first with update/);
+    state.nodes.push({ type: 'promptReview', nodeId: 'rev', reviewInterrupted: true, reviewCredentialId: 'fast', evaluateRecordId: 'evaluation-1',
       reviewResult: JSON.stringify({ streamComplete: false, suggestions: [] }) });
     state.connections.push({ type: 'score-to-prompt-review', fromId: 's', toId: 'rev' });
+    assert.match((await previewRunRequest({ jobs: [{ kind: 'review', review: 'rev' }] }, env)).error, /already started/);
     const resumed = await previewRunRequest({ jobs: [{ kind: 'resume_review', review: 'rev', model: 'strong' }] }, env);
-    assert.match(resumed.error, /keeps the model it started with/);
+    assert.match(resumed.error, /keeps the model and settings it started with/);
   } finally {
     globalThis.fetch = previous;
   }

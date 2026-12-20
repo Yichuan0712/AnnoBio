@@ -128,7 +128,6 @@ async function resolveRunCredentialId(runNode) {
   return (runNode?.dataset?.runCredentialId || '').trim();
 }
 
-/** The Evaluate's own Optimize model (or the one picked for this Optimize); '' when it has none. */
 const MIN_CONTENT_PADDING = 200;
 const REVIEW_STREAM_PLAN_PCT = 4;
 const REVIEW_STREAM_DIAG_END_PCT = 24;
@@ -3465,6 +3464,7 @@ export function buildWorkflowCanvas(root, options = {}) {
         runProcessNode,
         runScoreNode,
         createAndRunReviewNode,
+        startReviewNode,
         resumeReviewNode,
         optimizeSuggestion,
         stopNodeTask,
@@ -6447,6 +6447,7 @@ export function buildWorkflowCanvas(root, options = {}) {
     updateScoreNode,
     updateScoreRowSelection,
     createAndRunReviewNode,
+    startReviewNode,
     verifyReviewSuggestions,
     acceptReviewSuggestions,
     applyReviewSuggestions,

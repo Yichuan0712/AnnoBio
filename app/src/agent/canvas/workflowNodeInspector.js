@@ -4,7 +4,7 @@
  * through a node's table (dataset rows, run results, process outputs, score comparisons).
  */
 import { generateDisplayName, nodeTypeLabel } from '../../nodeLabels.js';
-import { parseObject } from '../../nodeSettingsDefaults.js';
+import { optimizeNodeStarted, parseObject } from '../../nodeSettingsDefaults.js';
 import { buildFullScoreMetricsFromComparisonRows, mergeScoreMetricsWithPrf } from './scoreComparisonPrf.js';
 import { cloneCell, displayCell, isAssetCell, normalizeDatasetContent } from '../../datasetContent.js';
 import { sampledOutputs, samplerQuota } from '../../samplerQuota.js';
@@ -469,8 +469,6 @@ function inspectScore(node, ctx, options = {}) {
       matchCode: usesCode ? String(node.scoreMatchCode || '') : undefined,
       executionStatus: node.scoreMatchPending === true ? 'running'
         : usesCode && node.scoreMatchInterrupted === true ? 'interrupted; ready to resume' : undefined,
-      reviewMethod: node.reviewMethod || 'default',
-      optimize: { model: credentialLabel(node.reviewCredentialId, options, node.reviewModel), method: node.reviewMethod || null, settings: parseObject(node.reviewSettings) },
       excludedRows: node.scoreRowExcludedFromScoring ?? undefined,
       metrics: basicScoreMetrics(comparisonRows),
       comparisonRows: comparisonRows.length,
@@ -524,9 +522,13 @@ function inspectReview(node, ctx, options = {}) {
       sourceIsEarlierEvaluation: node.reviewSourceEarlier === true,
       status: node.reviewPending === true ? `running (${Number(node.reviewProgress) || 0}%)`
         : node.reviewInterrupted === true || reviewResult.streamComplete === false ? 'interrupted; ready to resume'
-          : (reviewResult.streamComplete === true || suggestions.length || reviewResult.summary ? 'finished' : 'not run yet'),
+          : !optimizeNodeStarted(node) ? 'not started (its settings can still change; start it with run_nodes review {review})'
+            : (reviewResult.streamComplete === true || suggestions.length || reviewResult.summary ? 'finished' : 'not run yet'),
       summary: String(reviewResult.summary || ''),
       method: node.reviewMethodId || reviewResult.review_method_id || 'default',
+      // Its own settings: editable (update optimize) until it starts, then the record of what it ran with.
+      settings: { model: credentialLabel(node.reviewCredentialId, options, node.reviewModel), method: node.reviewMethodId || null,
+        limits: parseObject(node.reviewSettings), editable: !optimizeNodeStarted(node) },
       streamComplete: reviewResult.streamComplete === true,
       supportsSuggestionOptimization: reviewResult.supports_segment_optimization !== false,
       suggestionOptimizationRunning: hasNodeExecution(node.nodeId),

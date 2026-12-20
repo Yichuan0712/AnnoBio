@@ -29,7 +29,9 @@ import { isTaskLocked } from '../../runTaskLocks.js';
 import { validateAgentScoreTree } from './scoreRules.js';
 import { importDescription, sourceOptions } from './sourceImports.js';
 import { nodeBaseColor, nextNodeColorIndex } from '../../workflowNodeColors.js';
-import { DEFAULT_REVIEW_METHOD, REVIEW_FIELDS, RUN_FIELDS, parseObject, prefillReviewSettings, prefillRunSettings, readField } from '../../nodeSettingsDefaults.js';
+import { DEFAULT_REVIEW_METHOD, REVIEW_FIELDS, RUN_FIELDS, optimizeNodeStarted, parseObject, prefillReviewSettings, prefillRunSettings, readField } from '../../nodeSettingsDefaults.js';
+
+const OPTIMIZE_ON_OPTIMIZE_NODE = 'Optimize settings belong to the Optimize node, not the Evaluate: give model, method and settings on the run_nodes review job (a new Optimize), or update an Optimize node that has not started with optimize {...}.';
 
 export class ChangeSetError extends Error {
   constructor(message, index = null) {
@@ -339,7 +341,7 @@ export function planChangeSet(state, operations, ctx) {
     return out;
   }
 
-  /** An Evaluate's Optimize settings ({model?, method?, review_max_tokens, ...}), checked. */
+  /** An Optimize node's settings ({model?, method?, review_max_tokens, ...}), checked. */
   function optimizeSettings(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail('optimize must be an object such as {"model": "...", "method": "gepa", "review_max_tokens": 16000}.');
     const known = new Set(['model', 'method', ...REVIEW_FIELDS.map((f) => f.key)]);
@@ -996,21 +998,11 @@ export function planChangeSet(state, operations, ctx) {
         lines = bundle.lines;
         ruleDiffs = bundle.diffs || [];
       }
-      if (op.review_method != null) fail('Set the Optimize method as optimize.method.');
-      // Its Optimize settings, filled as the settings window fills a new Evaluate.
-      const optimize = op.optimize != null ? optimizeSettings(op.optimize) : { model: null, method: '', settings: {} };
-      const defaults = ctx.nodeDefaults?.settings || {};
-      node.reviewMethod = optimize.method || clean(defaults.default_review_method) || DEFAULT_REVIEW_METHOD;
-      node.reviewSettings = prefillReviewSettings(optimize.settings, defaults);
-      if (optimize.model) {
-        node.reviewCredentialId = optimize.model.id;
-        node.reviewModel = clean(optimize.model.model) || optimize.model.id;
-      }
+      if (op.review_method != null || op.optimize != null) fail(OPTIMIZE_ON_OPTIMIZE_NODE);
       connect(run.nodeId, node.nodeId, 'run-to-score');
       registerRef(op, node.nodeId);
       return { kind: 'add', type: 'score', title: `New Evaluate "${name}"`, nodeIds: [node.nodeId],
-        lines: [`Generate "${nodeTitle(run)}" vs ground truth "${nodeTitle(groundTruth)}"`, ...lines,
-          `Optimize: ${optimize.model ? modelLabel(optimize.model) : 'model not set yet'} · method ${node.reviewMethod} · Max tokens ${node.reviewSettings.review_max_tokens}`],
+        lines: [`Generate "${nodeTitle(run)}" vs ground truth "${nodeTitle(groundTruth)}"`, ...lines],
         diffs: node.scoreMatchCode ? [{ label: 'Match code', before: '', after: node.scoreMatchCode }] : ruleDiffs };
     },
 
@@ -1080,10 +1072,11 @@ export function planChangeSet(state, operations, ctx) {
         dataset: ['name', 'note', 'columns', 'rows', 'row_ids'],
         process: ['name', 'code', 'primary_input', 'primary_branch'],
         run: ['name', 'prompt', 'input', 'input_branch', 'input_mapping', 'model', 'run_params', 'run_max_tokens', 'run_max_retries'],
-        score: ['name', 'ground_truth', 'pairing', 'comparison', 'combine', 'rule_tree', 'match_code', 'exclude_row_keys', 'include_row_keys', 'optimize'],
+        score: ['name', 'ground_truth', 'pairing', 'comparison', 'combine', 'rule_tree', 'match_code', 'exclude_row_keys', 'include_row_keys'],
         sampler: ['name', 'sampling', 'size', 'size_unit', 'rows'],
-        promptReview: ['name'],
+        promptReview: ['name', 'optimize'],
       }[node.type] || [];
+      if (node.type === 'score' && 'optimize' in set) fail(OPTIMIZE_ON_OPTIMIZE_NODE);
       if (node.type === 'run' && 'input_dataset' in set) fail('A run reads input (a dataset, run or process) plus input_branch for a process branch; input_dataset is not used.');
       if (node.type === 'prompt' && 'input_types' in set) fail(NO_INPUT_TYPES);
       const bad = keys.filter((k) => !allowed.includes(k));
@@ -1215,16 +1208,19 @@ export function planChangeSet(state, operations, ctx) {
         }
       }
 
-      if (node.type === 'score' && 'optimize' in set) {
+      if (node.type === 'promptReview' && 'optimize' in set) {
+        // An Optimize's settings change only before it starts; after that they are the record of its run.
+        if (optimizeNodeStarted(node)) fail(`Optimize "${before}" has already started, so its settings are the record of that run and cannot change. Start a new Optimize from its Evaluate (run_nodes review) with the settings you want.`);
         const optimize = optimizeSettings(set.optimize);
         if (optimize.model) {
           node.reviewCredentialId = optimize.model.id;
           node.reviewModel = clean(optimize.model.model) || optimize.model.id;
         }
-        if (optimize.method) node.reviewMethod = optimize.method;
-        node.reviewSettings = { ...prefillReviewSettings(node.reviewSettings, ctx.nodeDefaults?.settings || {}), ...optimize.settings };
-        lines.push(`Optimize: ${node.reviewModel || node.reviewCredentialId || 'model not set'} · method ${node.reviewMethod || DEFAULT_REVIEW_METHOD} · `
-          + Object.entries(optimize.settings).map(([key, value]) => `${key} ${value}`).join(', '));
+        const defaults = ctx.nodeDefaults?.settings || {};
+        node.reviewMethodId = optimize.method || clean(node.reviewMethodId) || clean(defaults.default_review_method) || DEFAULT_REVIEW_METHOD;
+        node.reviewSettings = JSON.stringify({ ...prefillReviewSettings(node.reviewSettings, defaults), ...optimize.settings });
+        lines.push(`Optimize settings: ${node.reviewModel || node.reviewCredentialId || 'model not set'} · method ${node.reviewMethodId}`
+          + (Object.keys(optimize.settings).length ? ` · ${Object.entries(optimize.settings).map(([key, value]) => `${key} ${value}`).join(', ')}` : ''));
       }
       if (node.type === 'score') {
         if (['exclude_row_keys', 'include_row_keys'].some((key) => key in set)) {

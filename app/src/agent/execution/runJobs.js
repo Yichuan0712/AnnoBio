@@ -7,7 +7,7 @@
 import { nodeTypeLabel } from '../../nodeLabels.js';
 import { BACKEND_API_BASE } from '../../backendConfig.js';
 import { testedModels } from '../../modelPicker.js';
-import { parseObject } from '../../nodeSettingsDefaults.js';
+import { DEFAULT_REVIEW_METHOD, REVIEW_FIELDS, optimizeNodeStarted, parseObject, prefillReviewSettings, readField } from '../../nodeSettingsDefaults.js';
 import { displayCell } from '../../datasetContent.js';
 import { processPrimarySource, runInputSource, stepInputWaitingMessage, stepSourceLabel } from '../../stepInputs.js';
 import { stepOutputTable } from '../../stepOutputs.js';
@@ -197,31 +197,77 @@ function previewScore(job, ctx) {
     usd: 0, calls: 0, priced: true };
 }
 
+/** A review job's settings ({method?, settings?}) checked as the Optimize settings form checks them. */
+function reviewJobSettings(job) {
+  const given = job.settings ?? {};
+  if (!given || typeof given !== 'object' || Array.isArray(given)) fail('settings must be an object such as {"review_max_tokens": 16000, "gepa_max_iterations": 10}.');
+  const known = new Set(REVIEW_FIELDS.map((f) => f.key));
+  const bad = Object.keys(given).filter((key) => !known.has(key));
+  if (bad.length) fail(`settings cannot set ${bad.join(', ')}. Settable: ${[...known].join(', ')}.`);
+  const settings = {};
+  for (const field of REVIEW_FIELDS) {
+    if (given[field.key] == null) continue;
+    const { value, error } = readField(field, given[field.key]);
+    if (error) fail(`settings.${field.key}: ${error}`);
+    settings[field.key] = value;
+  }
+  const method = String(job.method ?? '').trim();
+  if (method && !/^[a-z0-9_]+$/.test(method)) fail('method must be a review method id such as annobio_engine_v2 or gepa.');
+  return { method, settings };
+}
+
+/** "method gepa · Max tokens 32768 · GEPA max iterations 15" (the limits its method uses). */
+function reviewSettingsText(methodId, settings) {
+  const method = methodId || DEFAULT_REVIEW_METHOD;
+  const fields = REVIEW_FIELDS.filter((f) => (!f.methods || f.methods.includes(method)) && settings[f.key] != null);
+  return [`method ${method}`, ...fields.map((f) => `${f.label} ${f.type === 'bool' ? (settings[f.key] ? 'on' : 'off') : settings[f.key]}`)].join(' · ');
+}
+
 async function previewReview(job, ctx) {
-  const existing = job.kind === 'resume_review' ? findNode(ctx.state, job.review, 'promptReview', 'review') : null;
-  if (existing && (hasNodeExecution(existing.nodeId) || !reviewNeedsResume({ result: JSON.parse(existing.reviewResult || '{}'),
+  // resume_review: an interrupted Optimize, with the settings it started with. review with `review`: an Optimize
+  // node that has not started (created by Optimize prompt), with its own settings. review with `score`: a new
+  // Optimize on that Evaluate with the job's model, method and settings (the rest from Settings → Optimize).
+  const resume = job.kind === 'resume_review';
+  const existing = resume || job.review != null ? findNode(ctx.state, job.review, 'promptReview', 'review') : null;
+  if (resume && (hasNodeExecution(existing.nodeId) || !reviewNeedsResume({ result: JSON.parse(existing.reviewResult || '{}'),
     interrupted: existing.reviewInterrupted === true, streaming: existing.reviewPending === true }))) fail('This Optimize has no interrupted task to resume.');
+  if (existing && !resume && (optimizeNodeStarted(existing) || hasNodeExecution(existing.nodeId))) {
+    fail(`Optimize "${nodeTitle(existing)}" has already started; its settings are the record of that run. Pass score for a new Optimize, or resume_review for an interrupted one.`);
+  }
+  if (existing && ['model', 'method', 'settings'].some((key) => job[key] != null)) {
+    fail(resume ? 'A resumed Optimize keeps the model and settings it started with.'
+      : 'This Optimize runs with its own settings; change them first with update {node, set: {optimize: {...}}}.');
+  }
   const score = existing ? upstream(ctx.state, existing.nodeId, 'score-to-prompt-review') : findNode(ctx.state, job.score, 'score', 'score');
   if (!score) fail('Optimize is not connected to an Evaluate node.');
   if (ctx.state.historyVersion === 1 && (existing ? !existing.evaluateRecordId : !score.historyRecordId || score.historyStaleRecordId)) fail('Run Evaluate before creating Optimize. Each Optimize needs a completed evaluation snapshot.');
-  // A resumed Optimize keeps the model it started with (resumeReviewNode). A new one takes `model` as the picker
-  // beside Optimize prompt does (it becomes the Evaluate's Optimize model too), else the Evaluate's or Settings' one.
-  const picked = String(job.model ?? '').trim();
-  if (picked && existing) fail('A resumed Optimize keeps the model it started with; model applies only to a new review job.');
-  if (picked && !testedModels([...ctx.credentialsById.values()]).some((c) => c.id === picked)) {
-    fail(`model "${picked}" is not a tested model; use an id from the workspace summary's Models list.`);
+  const tested = testedModels([...ctx.credentialsById.values()]);
+  let credentialId;
+  let methodId;
+  let reviewSettings;
+  if (existing) {
+    credentialId = String(existing.reviewCredentialId || '').trim();
+    methodId = String(existing.reviewMethodId || '').trim();
+    reviewSettings = parseObject(existing.reviewSettings);
+  } else {
+    // A new Optimize: the job's model (a tested one; the only tested model when there is one), method and
+    // settings, the rest as Optimize prompt prefills a new Optimize node (Settings → Optimize).
+    const picked = String(job.model ?? '').trim();
+    if (picked && !tested.some((c) => c.id === picked)) fail(`model "${picked}" is not a tested model; use an id from the workspace summary's Models list.`);
+    credentialId = picked || (tested.length === 1 ? tested[0].id : '');
+    if (!credentialId) fail('Pass model: the id of a tested model from the workspace summary\'s Models list (ask the user which one unless they already said).');
+    const given = reviewJobSettings(job);
+    const settingsDefaults = ctx.settings || {};
+    methodId = given.method || String(settingsDefaults.default_review_method || '').trim() || DEFAULT_REVIEW_METHOD;
+    reviewSettings = { ...prefillReviewSettings({}, settingsDefaults), ...given.settings };
   }
-  const credentialId = String(picked || existing?.reviewCredentialId || score.reviewCredentialId || '').trim();
   const credential = ctx.credentialsById.get(credentialId);
-  if (!credential) fail(credentialId ? 'The Optimize model\'s credential is not on this computer; pass model or set optimize.model on the Evaluate.'
-    : 'This Evaluate has no Optimize model: pass model, or set optimize.model on the Evaluate with update.');
-  const rows = existing ? JSON.parse(existing.reviewResult || '{}').comparison_rows || [] : await ctx.getScoreComparisonRows(score.nodeId);
+  if (!credential) fail(credentialId ? 'The Optimize model\'s credential is not on this computer; choose another model for it.'
+    : 'This Optimize has no model; set one with update {node, set: {optimize: {model}}}.');
+  const rows = resume ? JSON.parse(existing.reviewResult || '{}').comparison_rows || [] : await ctx.getScoreComparisonRows(score.nodeId);
   const failingInputs = new Set(rows.filter((r) => r?.matched !== true).map((r) => r?.input_row_index ?? r?.row_index)).size;
   // The AnnoBio Optimizer (the default, also for a removed method id) diagnoses as many failed inputs as its
   // exploration intensity allows; the other methods use "Max failed inputs per Optimize".
-  // The Evaluate's own Optimize settings (no Settings fallback; built-in values for what it leaves out).
-  const methodId = String(score.reviewMethod || '').trim();
-  const reviewSettings = parseObject(score.reviewSettings);
   const otherMethod = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'].includes(methodId);
   const cap = otherMethod
     ? (Number(reviewSettings.review_max_failed_rows) || 30)
@@ -231,18 +277,23 @@ async function previewReview(job, ctx) {
   const inputs = new Set(rows.map((r) => r?.input_row_index ?? r?.row_index)).size;
   const search = promptSearchPreview(methodId, inputs, reviewSettings);
   const lines = [
-    `${existing ? 'Resumes the existing Optimize' : 'Adds an Optimize node'} on Evaluate "${nodeTitle(score)}" (method: ${score.reviewMethod || 'annobio_engine_v2'})`,
+    resume ? `Resumes Optimize "${nodeTitle(existing)}" on Evaluate "${nodeTitle(score)}"`
+      : existing ? `Starts Optimize "${nodeTitle(existing)}" on Evaluate "${nodeTitle(score)}" with its own settings`
+        : `Adds an Optimize node on Evaluate "${nodeTitle(score)}" and starts it`,
     `Model: ${credentialLabel(credential)}`,
+    `Settings: ${reviewSettingsText(methodId, reviewSettings)}`,
     !rows.length
       ? 'The Evaluate node has no comparison rows yet (its Run or ground truth may be incomplete), so the Optimize may find nothing to fix.'
       : search
       ? search.line
       : failingInputs
-      ? `Analyses ${analysed} failing input${analysed === 1 ? '' : 's'}${failingInputs > cap ? ` (of ${failingInputs}, capped in the Evaluate's Optimize settings)` : ''}: about one model call each plus a few to group issues and draft edits; the exact number depends on the method.`
+      ? `Analyses ${analysed} failing input${analysed === 1 ? '' : 's'}${failingInputs > cap ? ` (of ${failingInputs}, capped by its settings)` : ''}: about one model call each plus a few to group issues and draft edits; the exact number depends on the method.`
       : 'Every row currently matches, so the review has little to work with.',
   ];
-  return { kind: existing ? 'resume_review' : 'review', title: `${existing ? 'Resume Optimize' : 'Optimize prompt'} using "${nodeTitle(score)}"`, nodeIds: [existing?.nodeId || score.nodeId], lines, usd: null, calls: search && rows.length ? search.calls : analysed, priced: false,
-    ...(picked ? { credentialId: picked } : {}) };
+  const kind = resume ? 'resume_review' : existing ? 'start_review' : 'review';
+  return { kind, title: `${resume ? 'Resume Optimize' : existing ? 'Start Optimize' : 'Optimize prompt'} using "${nodeTitle(score)}"`,
+    nodeIds: [existing?.nodeId || score.nodeId], lines, usd: null, calls: search && rows.length ? search.calls : analysed, priced: false,
+    ...(existing ? {} : { credentialId, reviewModel: String(credential.model || credential.llm || '').trim(), methodId, reviewSettings }) };
 }
 
 /** Upper-bound model calls of an APE / EvoPrompt Optimize on `inputs` evaluated inputs (review_prompt_search.py), or null. */
@@ -449,7 +500,9 @@ async function executeProcess(item, env, options) {
 async function executeReview(item, env, { signal, onStatus, job }) {
   onStatus('Starting prompt optimization...');
   const created = item.kind === 'resume_review' ? await env.resumeReviewNode(item.nodeIds[0])
-    : await env.createAndRunReviewNode({ scoreNodeId: item.nodeIds[0], name: job.name || '', reviewCredentialId: item.credentialId || '' });
+    : item.kind === 'start_review' ? await env.startReviewNode(item.nodeIds[0])
+    : await env.createAndRunReviewNode({ scoreNodeId: item.nodeIds[0], name: job.name || '', reviewCredentialId: item.credentialId,
+      reviewModel: item.reviewModel, reviewMethodId: item.methodId, reviewSettings: item.reviewSettings });
   const reviewId = created.reviewNodeId;
   const outcome = await waitWhile(() => currentNode(env, reviewId)?.reviewPending === true, {
     signal,
@@ -469,6 +522,8 @@ async function executeReview(item, env, { signal, onStatus, job }) {
     reviewNodeId: reviewId,
     lines: [
       `${item.title}: ${status === 'stopped' ? 'stopped by the user' : complete ? 'finished' : `did not complete (${inspection?.details?.status || 'node unavailable'})`}; Optimize node "${inspection?.title}" [${reviewId}] has ${suggestionCount} suggestion${suggestionCount === 1 ? '' : 's'}`,
+      // What it ran with (saved on the Optimize node), for the Agent to tell the user.
+      ...item.lines.filter((line) => /^(Model|Settings): /.test(line)).map((line) => `  ${line}`),
       ...suggestions.slice(0, 8).map((s) => `  ${s.id}. ${s.name || 'Prompt edit'}: ${s.reason.slice(0, 160)}`),
     ],
   };
@@ -544,7 +599,7 @@ export async function executeRunRequest(request, env, { signal, onStatus = () =>
       }
       else if (item.kind === 'process') outcome = await executeProcess(item, env, { signal, onStatus });
       else if (item.kind === 'score') outcome = await executeScore(item, env, { signal, onStatus });
-      else if (item.kind === 'review' || item.kind === 'resume_review') outcome = await executeReview(item, env, { signal, onStatus, job });
+      else if (['review', 'start_review', 'resume_review'].includes(item.kind)) outcome = await executeReview(item, env, { signal, onStatus, job });
       else if (item.kind === 'stop') {
         const guard = preview.stopGuards.find((entry) => entry.nodeId === item.nodeIds[0]);
         if (guard?.taskId !== item.taskId) throw new Error('The task changed. Prepare the stop request again.');

@@ -74,13 +74,14 @@ Settings, so a project runs the same on any computer. There is no default model;
 refused when it runs. A Generate keeps the model it started with, so to compare models add one Generate per
 model.
 
-A new Generate is filled in as its settings window fills it: Max tokens and Max retries from Settings'
+A new Generate is filled in as the app fills one (the Prompt window's Create Generate then opens its window
+on the Model settings tab to choose the model): Max tokens and Max retries from Settings'
 **defaults for new nodes** (Max tokens lowered to the model's output limit, with a note), and `temperature`
 0 and `seed` 42 when the model takes them. When you add one (`add_run`), pass `model` and any of
 `run_max_tokens`, `run_max_retries`, `run_params`; what you leave out is filled the same way, without a
 window. The apply result's `nodeSettings` lists what each node got: tell the user the model and values you
 wrote. Change them with `update` whenever the user asks (and say what changed); the user can also change
-them in the Generate window's Settings.
+them in the Generate window's Model settings tab.
 
 Generation parameters (`run_params`): `temperature`, `seed`, `top_p`, `top_k`, `min_p`,
 `presence_penalty`, `frequency_penalty`, `repetition_penalty`, `reasoning_effort`. Only those given are

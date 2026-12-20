@@ -92,3 +92,11 @@ export function prefillReviewSettings(current, defaults = {}) {
   }
   return settings;
 }
+
+/**
+ * An Optimize node (as saved in the canvas state) has started once it has a result (saved when it starts),
+ * an interrupted task or a running one. Before that its settings can change; after, they are its record.
+ */
+export function optimizeNodeStarted(node) {
+  return !!String(node?.reviewResult || '').trim() || node?.reviewInterrupted === true || node?.reviewPending === true;
+}

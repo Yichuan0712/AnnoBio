@@ -52,12 +52,19 @@ recall and F1 as the table. Compare versions from those numbers rather than esti
 
 ## Optimize methods
 
-Each Evaluate keeps its own **Optimize settings** (its Optimize settings window; `optimize` on `add_score` /
-`update`): the model, the method, Max tokens, the failed-input limit and the method's parameters, saved on
-the node (`reviewCredentialId` with `reviewModel`, `reviewMethod`, `reviewSettings`). An Optimize uses only
-them; a new Evaluate is filled from Settings' defaults for new nodes. There is no default Optimize model: a
-`review` job's `model` becomes the Evaluate's Optimize model, and without one the Evaluate's own is used. A
-resumed Optimize keeps the model it started with. Tell the user the settings you set or changed.
+Each **Optimize node** keeps its own settings: the model, the method, Max tokens, the failed-input limit and
+the method's parameters (`reviewCredentialId` with `reviewModel`, `reviewMethodId`, `reviewSettings`). An
+Evaluate holds none. In the app, Optimize prompt (Evaluate window) creates an Optimize node that has not
+started and opens its window on the Model settings tab, filled from Settings → Optimize; the user chooses the
+model and method there and clicks Optimize. Once started, its settings are the record of that run and cannot
+change; a resumed Optimize keeps them.
+
+For the Agent: a `review` job with `score` creates an Optimize node with `model` (required unless only one
+model is tested; there is no default model), `method` and `settings` (the limits) saved on it, the rest from
+Settings → Optimize, and starts it at once; a `review` job with `review` starts an Optimize node that has not
+started with its own settings. Change the settings of an Optimize that has not started with
+`update {node, set: {optimize: {...}}}`; a started one is refused. The run result lists the model, method and
+limits: tell the user what it ran with.
 
 The methods:
 - AnnoBio Optimizer (the default): diagnoses failed inputs using the Evaluate's matching rules, then proposes

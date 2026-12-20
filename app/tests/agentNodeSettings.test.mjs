@@ -66,18 +66,30 @@ test('the Agent changes a Generate\'s settings on request; a parameter its model
   assert.throws(() => planChangeSet(base, [{ op: 'update', node: 'r', set: { run_params: { seed: 1 } } }], { extractInputFields, models, nodeDefaults }), /does not take seed/);
 });
 
-test('an Evaluate gets Optimize settings, which the Agent can set and change', () => {
+test('an Optimize holds its own settings: the Agent changes them before it starts, never after or on the Evaluate', () => {
   const models = new Map([['cred-a', { id: 'cred-a', model: 'o3' }]]);
   const ctx = { extractInputFields, models, nodeDefaults: { settings: { default_review_method: 'gepa', review_max_tokens: 9000 } } };
   const base = canvas();
-  const changed = planChangeSet(base, [{ op: 'update', node: 's', set: { optimize: { model: 'cred-a', method: 'miprov2', miprov2_num_trials: 20 } } }], ctx);
-  const node = changed.state.nodes.find((n) => n.type === 'score');
+  base.nodes.push({ type: 'promptReview', nodeId: 'o', promptReviewName: 'Optimize', reviewSettings: JSON.stringify({ review_max_tokens: 32768 }) });
+  base.connections.push({ fromId: 's', toId: 'o', type: 'score-to-prompt-review' });
+  const changed = planChangeSet(base, [{ op: 'update', node: 'o', set: { optimize: { model: 'cred-a', method: 'miprov2', miprov2_num_trials: 20 } } }], ctx);
+  const node = changed.state.nodes.find((n) => n.nodeId === 'o');
   assert.equal(node.reviewCredentialId, 'cred-a');
   assert.equal(node.reviewModel, 'o3');
-  assert.equal(node.reviewMethod, 'miprov2');
-  assert.equal(node.reviewSettings.miprov2_num_trials, 20);
-  assert.equal(node.reviewSettings.review_max_tokens, 9000);
-  assert.throws(() => planChangeSet(base, [{ op: 'update', node: node.nodeId, set: { optimize: { temperature: 1 } } }], ctx), /cannot set temperature/);
+  assert.equal(node.reviewMethodId, 'miprov2');
+  const settings = JSON.parse(node.reviewSettings);
+  assert.equal(settings.miprov2_num_trials, 20);
+  assert.equal(settings.review_max_tokens, 32768);  // what it had stays
+  assert.equal(settings.gepa_max_iterations, 15);  // what it lacked is prefilled
+  assert.match(changed.items[0].lines.join('\n'), /Optimize settings: o3 · method miprov2 · miprov2_num_trials 20/);
+  assert.throws(() => planChangeSet(base, [{ op: 'update', node: 'o', set: { optimize: { temperature: 1 } } }], ctx), /cannot set temperature/);
+  // Started: its settings are the record of that run.
+  const started = structuredClone(base);
+  started.nodes.find((n) => n.nodeId === 'o').reviewResult = JSON.stringify({ streamComplete: true });
+  assert.throws(() => planChangeSet(started, [{ op: 'update', node: 'o', set: { optimize: { method: 'gepa' } } }], ctx), /has already started/);
+  // The Evaluate holds none.
+  assert.throws(() => planChangeSet(base, [{ op: 'update', node: 's', set: { optimize: { model: 'cred-a' } } }], ctx), /belong to the Optimize node/);
+  assert.throws(() => planChangeSet(base, [{ op: 'add_score', run: 'r', ground_truth: 'gt', comparison: [{ field: 'answer', ground_truth_columns: ['answer'] }], optimize: { model: 'cred-a' } }], ctx), /belong to the Optimize node/);
 });
 
 test('a Generate and a Process the Agent adds read their inputs through data connections', () => {
@@ -104,7 +116,7 @@ test('the Agent cannot choose a review method on a Score', () => {
   assert.throws(() => plan([{ op: 'add_score', run: 'r', ground_truth: 'gt', comparison: [{ field: 'answer', ground_truth_columns: ['answer'] }], review_method: 'gepa' }]), ChangeSetError);
 });
 
-test('inspect_node reports the settings a Generate sends and an Evaluate\'s Optimize settings', () => {
+test('inspect_node reports the settings a Generate sends and an Optimize\'s own settings', () => {
   const state = canvas();
   state.nodes.find((n) => n.nodeId === 'r').runSettings = { run_max_tokens: 4096, run_params: { seed: 42 } };
   state.nodes.find((n) => n.nodeId === 'r').runCredentialId = 'gone';
@@ -112,8 +124,12 @@ test('inspect_node reports the settings a Generate sends and an Evaluate\'s Opti
   const run = inspectWorkflowNode(state, 'r', { extractInputFields }).details;
   assert.deepEqual(run.settings, { run_max_tokens: 4096, run_params: { seed: 42 } });
   assert.match(run.model, /not on this computer \(gpt-4o\)/);
-  const score = inspectWorkflowNode(state, 's', { extractInputFields }).details;
-  assert.equal(score.optimize.model, 'none set (it cannot run until one is chosen)');
+  assert.equal(inspectWorkflowNode(state, 's', { extractInputFields }).details.optimize, undefined);
+  state.nodes.push({ type: 'promptReview', nodeId: 'o', reviewMethodId: 'gepa', reviewSettings: JSON.stringify({ gepa_max_iterations: 7 }) });
+  state.connections.push({ fromId: 's', toId: 'o', type: 'score-to-prompt-review' });
+  const review = inspectWorkflowNode(state, 'o', { extractInputFields }).details;
+  assert.deepEqual(review.settings, { model: 'none set (it cannot run until one is chosen)', method: 'gepa', limits: { gepa_max_iterations: 7 }, editable: true });
+  assert.match(review.status, /not started/);
 });
 
 test('the summary lists pipelines as the Pipeline panel shows them', async () => {

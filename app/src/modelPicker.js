@@ -1,7 +1,8 @@
 /**
- * Tested models (credentials whose Test passed in Settings → Credentials). Create Generate has no picker
- * beside it any more: the new node's settings window asks for the model (soleTestedModel preselects it
- * when there is only one). fillModelPicker stays for any picker that still lists them.
+ * Tested models (credentials whose Test passed in Settings → Credentials). Create Generate and Optimize
+ * prompt have no picker beside them: the new node's window opens on its Model settings tab to choose the
+ * model (soleTestedModel preselects it when there is only one). fillModelPicker stays for any picker that
+ * still lists them.
  */
 
 import { BACKEND_API_BASE } from './backendConfig.js';
@@ -32,7 +33,7 @@ export function pickInitialModel(models, preferredIds) {
 
 /**
  * Fills `select` with the tested models and selects the first of `preferredIds` it offers, else the first.
- * With no tested model the picker is disabled (the node's settings window then asks for one).
+ * With no tested model the picker is disabled.
  */
 export async function fillModelPicker(select, { preferredIds = [] } = {}) {
   if (!select) return;

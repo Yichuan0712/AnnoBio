@@ -86,12 +86,12 @@ async function attachmentsFor(operations, workspace, { store = false, onStatus, 
 const pickableModels = (workspace) => new Map(testedModels([...(workspace.credentialsById?.values() || [])]).map((c) => [c.id, c]));
 
 /**
- * What the settings of the nodes these operations add or change are filled from, as the settings window
- * fills them: Settings' defaults for new nodes, and for each model involved the generation parameters it
+ * What the settings of the nodes these operations add or change are filled from, as the app fills a new
+ * node: Settings' defaults for new nodes, and for each model involved the generation parameters it
  * takes and its output limit (POST /api/node-settings/prefill). Only fetched when an operation needs it.
  */
 async function nodeDefaultsFor(operations, workspace) {
-  const ops = (operations || []).filter((op) => ['add_run', 'add_score'].includes(op?.op)
+  const ops = (operations || []).filter((op) => op?.op === 'add_run'
     || (op?.op === 'update' && op.set && ['model', 'run_params', 'run_max_tokens', 'run_max_retries', 'optimize'].some((key) => key in op.set)));
   if (!ops.length) return undefined;
   const state = workspace.getCanvasState();
@@ -242,17 +242,17 @@ export async function applyProposal(proposal, workspace, { signal, onStatus, imp
     status: 'applied',
     created: Object.fromEntries(Object.entries(plan.refs).map(([ref, id]) => [ref, { id, type: byId.get(id)?.type }])),
     changes: plan.items.map((item) => item.title),
-    // The settings each added or changed Generate / Evaluate now has, for the Agent to tell the user.
+    // The settings each added or changed Generate / Optimize now has, for the Agent to tell the user.
     nodeSettings: nodeSettingsReport(plan),
     warnings: plan.warnings.length ? plan.warnings : undefined,
   };
 }
 
 function nodeSettingsReport(plan) {
-  const ids = new Set(plan.items.filter((item) => ['run', 'score'].includes(item.type)).flatMap((item) => item.nodeIds || []));
-  const report = plan.state.nodes.filter((n) => ids.has(n.nodeId) && ['run', 'score'].includes(n.type)).map((n) => (n.type === 'run'
+  const ids = new Set(plan.items.filter((item) => ['run', 'promptReview'].includes(item.type)).flatMap((item) => item.nodeIds || []));
+  const report = plan.state.nodes.filter((n) => ids.has(n.nodeId) && ['run', 'promptReview'].includes(n.type)).map((n) => (n.type === 'run'
     ? { node: n.nodeId, type: 'run', name: n.runName || '', model: n.runModel || n.runCredentialId || null, settings: parseObject(n.runSettings) }
-    : { node: n.nodeId, type: 'score', name: n.scoreName || '', optimizeModel: n.reviewModel || n.reviewCredentialId || null,
-      method: n.reviewMethod || null, settings: parseObject(n.reviewSettings) }));
+    : { node: n.nodeId, type: 'promptReview', name: n.promptReviewName || '', model: n.reviewModel || n.reviewCredentialId || null,
+      method: n.reviewMethodId || null, settings: parseObject(n.reviewSettings) }));
   return report.length ? report : undefined;
 }

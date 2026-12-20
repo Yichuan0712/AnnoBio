@@ -786,7 +786,7 @@ export function openSettingsModal() {
                     </div>
                     <div class="review-detail-tab-panel" id="settings-panel-run" role="tabpanel" aria-labelledby="settings-tab-run" data-panel="run">
                       <div class="defaults-page-scroll">
-                          <p class="settings-tab-intro">Each Generate keeps its own model and settings in its settings window. Max tokens and Max retries here fill in new Generates and do not change existing ones; Concurrency is how many rows a Generate sends at once on this computer (more finishes sooner but can hit the provider's rate limits).</p>
+                          <p class="settings-tab-intro">Each Generate keeps its own model and settings (its window's Model settings tab). Max tokens and Max retries here fill in new Generates and do not change existing ones; Concurrency is how many rows a Generate sends at once on this computer (more finishes sooner but can hit the provider's rate limits).</p>
                           <div class="defaults-row">
                             <div class="defaults-field">
                               <label class="dataset-meta-label" for="settings-run-max-tokens">Max tokens (256–131072)</label>
@@ -805,7 +805,7 @@ export function openSettingsModal() {
                     </div>
                     <div class="review-detail-tab-panel" id="settings-panel-review" role="tabpanel" aria-labelledby="settings-tab-review" data-panel="review">
                       <div class="defaults-page-scroll">
-                          <p class="settings-tab-intro">An Optimize studies the rows an Evaluate marked wrong and suggests edits to the prompt. Each Evaluate keeps its Optimize model and settings, set in its Optimize settings. The values here fill in new Evaluates and do not change existing ones; larger limits can find better edits but make more model calls.</p>
+                          <p class="settings-tab-intro">An Optimize studies the rows an Evaluate marked wrong and suggests edits to the prompt. Each Optimize keeps its own model, method and settings, chosen in its window's Model settings tab before it starts. The values here fill in new Optimizes and do not change existing ones; larger limits can find better edits but make more model calls.</p>
                           <div class="defaults-row">
                             <div class="defaults-field defaults-field--full">
                               <label class="dataset-meta-label" for="settings-default-review-method">Method</label>

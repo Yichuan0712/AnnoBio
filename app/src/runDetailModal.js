@@ -838,7 +838,7 @@ export function openRunDetailModal({
     settingsForm = await mountNodeSettings(paramsSectionEl.querySelector('.run-detail-settings-form'), node, { modelLocked: fixed, onRender: onFormRender });
     refreshButton();
   }
-  // The model or settings can change while the window is open (the Agent, the settings window).
+  // The model or settings can change while the window is open (the Agent).
   let settingsRefreshQueued = false;
   const onCanvasChanged = () => {
     if (!overlay.isConnected || settingsRefreshQueued || paramsSectionEl.contains(document.activeElement)) return;

@@ -33,7 +33,7 @@ function canvas(result = reviewResult()) {
     { type: 'prompt', nodeId: 'p', name: 'Prompt', text: 'Read {text}', outputFormat: { returnShape: 'single', fields: ['a', 'b', 'c'].map((key) => ({ key, type: 'str' })) } },
     { type: 'run', nodeId: 'r', runName: 'Run', runCredentialId: 'cred', runResults: JSON.stringify([{ row_index: 0, input_row_index: 0, output: { a: 'bad' } }]), runInputToColumn: '{"text":"text"}' },
     { type: 'score', nodeId: 's', scoreName: 'Evaluate', reviewCredentialId: 'cred', historyRecordId: 'evaluation-1', scoreGroundTruthId: 'gt', scoreMapping: tree(), reviewResult: JSON.stringify({ comparison_rows: [comparison(0)] }) },
-    { type: 'promptReview', nodeId: 'rev', promptReviewName: 'Optimize', reviewSettings: { optimization_max_trials: 4 }, evaluateRecordId: 'evaluation-1', evaluateNodeId: 's', reviewResult: JSON.stringify(result) },
+    { type: 'promptReview', nodeId: 'rev', promptReviewName: 'Optimize', reviewCredentialId: 'cred', reviewSettings: { optimization_max_trials: 4 }, evaluateRecordId: 'evaluation-1', evaluateNodeId: 's', reviewResult: JSON.stringify(result) },
   ], connections: [data('raw', 'r'), { type: 'prompt-to-run', fromId: 'p', toId: 'r' },
     { type: 'run-to-score', fromId: 'r', toId: 's' }, { type: 'score-to-prompt-review', fromId: 's', toId: 'rev' }] };
 }
@@ -48,7 +48,7 @@ async function withSettings(action) {
   try { return await action(); } finally { globalThis.fetch = previous; }
 }
 const envFor = (state, extra = {}) => ({ getCanvasState: () => state, extractInputFields,
-  credentialsById: new Map([['cred', { provider: 'mock', model: 'model' }]]),
+  credentialsById: new Map([['cred', { id: 'cred', provider: 'mock', model: 'model', last_check_ok: true }]]),
   getScoreComparisonRows: async () => [comparison(0)],
   inspectNode: async (id, options) => inspectWorkflowNode(state, id, { extractInputFields, ...options }), ...extra });
 
@@ -77,7 +77,7 @@ test('an interrupted or removed Optimize cannot report completed or start the ne
       if (removed) state.nodes = state.nodes.filter((node) => node.nodeId !== 'rev');
       return { reviewNodeId: 'rev' };
     } });
-    const result = await executeRunRequest({ jobs: [{ kind: 'review', score: 's' }, { kind: 'review', score: 's' }] }, env);
+    const result = await executeRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'cred' }, { kind: 'review', score: 's', model: 'cred' }] }, env);
     assert.equal(result.status, 'failed');
     assert.equal(starts, 1);
     assert.match(result.results.join('\n'), /did not complete/);
