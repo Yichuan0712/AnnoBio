@@ -109,6 +109,7 @@ import { stepOutputTable } from './stepOutputs.js';
 import { readSavedFrom, savedFromLabel, savedProcessOutputs, savedRunOutput, scoreSavedFrom } from './savedDatasets.js';
 import { inputMenuItems, outputMenuItems } from './outputMenu.js';
 import { getCurrentProjectId } from './currentProject.js';
+import { reattachRunningReviews } from './reviewReattach.js';
 import { analysisInputKeys } from './runAnalysisHistory.js';
 import { runEvaluation, evaluationPayload, optimizationSourceIsEarlier, optimizationApplyBlockReason } from './evaluationHistory.js';
 import { contentLocks } from './contentLocks.js';
@@ -5400,10 +5401,33 @@ export function buildWorkflowCanvas(root, options = {}) {
     getCanvasState();
     root.querySelector('.pipeline-overview-overlay')?.refreshPipelineOverview?.();
     scheduleProcessOutputSync();
+    void followRunningReviews();
     if (opened) {
       projectsOpened += 1;
       void migrateNodeSettings().then(() => mapNodeCredentials());
     }
+  }
+
+  /** An Optimize that looks interrupted after a reload may still be running in the backend: follow it again. */
+  async function followRunningReviews() {
+    const nodeIds = [...nodesLayer.querySelectorAll('.workflow-node--prompt-review')]
+      .filter((node) => node.dataset.reviewInterrupted === '1').map((node) => node.dataset.nodeId);
+    if (!nodeIds.length) return;
+    const projectId = getCurrentProjectId();
+    const attached = await reattachRunningReviews({
+      nodeIds,
+      fetchByNode: async (nodeId) => {
+        const res = await fetch(`${RUN_API_BASE}/api/review/result/by-node/${encodeURIComponent(nodeId)}`);
+        return { status: res.status, body: await res.json().catch(() => ({})) };
+      },
+      isTracked: (nodeId) => pendingReviews.has(nodeId) || pendingReviewNodeIds.has(nodeId),
+      attach: (nodeId, reviewId) => {
+        registerPendingReview(nodeId, reviewId);  // the poller reads its events from here on
+        document.dispatchEvent(new CustomEvent('workflow:review-stream-started', { detail: { reviewNodeId: nodeId } }));
+      },
+      isCurrent: () => getCurrentProjectId() === projectId && nodeIds.every((id) => getNodeById(id)),
+    });
+    if (attached.length) document.dispatchEvent(new CustomEvent('workflow:canvas-changed'));
   }
 
   function setOnCanvasChange(fn) {
