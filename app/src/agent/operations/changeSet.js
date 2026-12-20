@@ -29,6 +29,7 @@ import { isTaskLocked } from '../../runTaskLocks.js';
 import { validateAgentScoreTree } from './scoreRules.js';
 import { importDescription, sourceOptions } from './sourceImports.js';
 import { nodeBaseColor, nextNodeColorIndex } from '../../workflowNodeColors.js';
+import { DEFAULT_REVIEW_METHOD, REVIEW_FIELDS, RUN_FIELDS, parseObject, prefillReviewSettings, prefillRunSettings, readField } from '../../nodeSettingsDefaults.js';
 
 export class ChangeSetError extends Error {
   constructor(message, index = null) {
@@ -109,7 +110,10 @@ function outputText(output) {
  * @param {object} state getCanvasState() output
  * @param {object[]} operations
  * @param {{extractInputFields: Function, sources?: object, imported?: Map<number, {headers: string[], rows: string[][]}>,
- *   now?: () => string, models?: Map<string, object>, scoreTables?: Map<string, object>}} ctx imported holds rows fetched for import
+ *   now?: () => string, models?: Map<string, object>, scoreTables?: Map<string, object>,
+ *   nodeDefaults?: {settings?: object, modelInfo?: Map<string, {supported: string[]|null, outputLimit: number|null}>}}} ctx
+ *   nodeDefaults: Settings' defaults for new nodes and, per model, the generation parameters it takes and its
+ *   output limit, for the settings a new Generate or Evaluate is given (nodeSettingsDefaults.js). imported holds rows fetched for import
  *   operations (by operation index); without it an import becomes an empty placeholder table. models holds the
  *   credentials the model pickers offer (Test passed), by id; scoreTables the table each Evaluate's Save to
  *   workspace saves ({headers, rows, recordId, stale}), by Evaluate id. attachments holds, for each
@@ -321,6 +325,45 @@ export function planChangeSet(state, operations, ctx) {
       out[name] = item;
     }
     return out;
+  }
+
+  /** {run_max_tokens, run_max_retries} given on an operation, range-checked (the settings form's rules). */
+  function runNumberSettings(op) {
+    const out = {};
+    for (const field of RUN_FIELDS) {
+      if (op[field.key] == null) continue;
+      const { value, error } = readField(field, op[field.key]);
+      if (error) fail(`${field.key}: ${error}`);
+      out[field.key] = value;
+    }
+    return out;
+  }
+
+  /** An Evaluate's Optimize settings ({model?, method?, review_max_tokens, ...}), checked. */
+  function optimizeSettings(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) fail('optimize must be an object such as {"model": "...", "method": "gepa", "review_max_tokens": 16000}.');
+    const known = new Set(['model', 'method', ...REVIEW_FIELDS.map((f) => f.key)]);
+    const bad = Object.keys(value).filter((key) => !known.has(key));
+    if (bad.length) fail(`optimize cannot set ${bad.join(', ')}. Settable: ${[...known].join(', ')}.`);
+    const settings = {};
+    for (const field of REVIEW_FIELDS) {
+      if (value[field.key] == null) continue;
+      const { value: v, error } = readField(field, value[field.key]);
+      if (error) fail(`optimize.${field.key}: ${error}`);
+      settings[field.key] = v;
+    }
+    const method = value.method != null ? clean(value.method) : '';
+    if (value.method != null && !/^[a-z0-9_]+$/.test(method)) fail('optimize.method must be a review method id such as annobio_engine_v2 or gepa.');
+    return { model: value.model != null ? pickModel(value.model) : null, method, settings };
+  }
+
+  const modelInfo = (id) => ctx.nodeDefaults?.modelInfo?.get(id) || { supported: null, outputLimit: null };
+  const filledIn = (given, settings) => ['run_max_tokens', 'run_max_retries', 'run_params'].filter((key) => !(key in given) && key in settings);
+
+  /** "Max tokens 8192 · Max retries 2 · temperature 0, seed 42" for a card. */
+  function runSettingsLine(settings) {
+    const params = Object.entries(settings.run_params || {}).map(([name, value]) => `${name} ${value}`);
+    return `Settings: Max tokens ${settings.run_max_tokens ?? 'default'} · Max retries ${settings.run_max_retries ?? 'default'} · ${params.length ? params.join(', ') : 'no generation parameters sent'}`;
   }
 
   function normalizeOutput(rawValue, base = null) {
@@ -898,20 +941,22 @@ export function planChangeSet(state, operations, ctx) {
       const runParams = op.run_params != null ? checkRunParams(op.run_params) : null;
       if ('input_dataset' in op) fail('add_run reads input (a dataset, run or process) plus input_branch for a process branch; input_dataset is not used.');
       const prompt = op.prompt ? resolve(op.prompt, 'prompt', ['prompt']) : null;
-      // As Create Generate in the Prompt window: the model picked beside it, else the Settings → Generate default
-      // when it first runs. Number settings belong to the model (Settings), not to the Generate.
+      // As a new Generate on the canvas: its own model and settings, what is left out filled as the settings
+      // window fills it (Settings' defaults for new nodes; temperature 0 and seed 42 when the model takes them).
       if (op.credential_id != null) fail('Pass the model as model (a tested model id from the workspace summary), not credential_id.');
-      if (op.settings != null) fail('A Generate uses its model\'s settings from Settings; settings cannot be set per Generate.');
+      if (op.settings != null) fail('Pass run_max_tokens, run_max_retries and run_params, not settings.');
       const model = op.model != null ? pickModel(op.model) : null;
+      const given = { ...runNumberSettings(op), ...(runParams ? { run_params: runParams } : {}) };
+      const prefill = prefillRunSettings(given, ctx.nodeDefaults?.settings || {}, model ? modelInfo(model.id) : {});
       const runsOfPrompt = new Set(next.connections.filter((c) => c.type === 'prompt-to-run' && c.fromId === prompt?.nodeId).map((c) => c.toId));
       const name = uniqueName(generateDisplayName(op.name), takenNames('run', (n) => runsOfPrompt.has(n.nodeId)));
       const node = addNode({ type: 'run', nodeId: generateNodeId(), ...placeNear(prompt), runName: name, nodeOrigin: 'agent',
-        ...(model ? { runCredentialId: model.id } : {}) });
+        ...(model ? { runCredentialId: model.id, runModel: clean(model.model) || model.id } : {}) });
       const source = op.input ? resolveSource(op.input, op.input_branch, 'input', node.nodeId) : null;
       if ((!prompt || !source) && Object.keys(op.input_mapping || {}).length) fail('Connect a Prompt and Data input before setting input_mapping.');
       const mapping = prompt && source ? validateMapping(prompt, source, op.input_mapping) : {};
       node.runInputToColumn = JSON.stringify(mapping);
-      if (runParams && Object.keys(runParams).length) node.runSettings = { run_params: runParams };
+      node.runSettings = prefill.settings;
       if (source) setRunInputSource(next, node.nodeId, source);
       if (prompt) connect(prompt.nodeId, node.nodeId, 'prompt-to-run');
       registerRef(op, node.nodeId);
@@ -920,7 +965,10 @@ export function planChangeSet(state, operations, ctx) {
         lines: [
           prompt ? `Prompt "${nodeTitle(prompt)}"${source ? ` on "${stepSourceLabel(next, source)}"` : '; Data input not connected'}` : 'Prompt input not connected',
           ...(source ? [mappingLine(mapping, source)] : []),
-          model ? `Model: ${modelLabel(model)}` : 'Model: the default Generate model (Settings → Generate)',
+          model ? `Model: ${modelLabel(model)}` : 'Model: not set yet (it cannot run until one is chosen)',
+          runSettingsLine(prefill.settings),
+          ...(filledIn(given, prefill.settings).length ? [`Filled in: ${filledIn(given, prefill.settings).join(', ')} (defaults for new nodes)`] : []),
+          ...prefill.notes,
           'Not started: it runs when you start it.',
         ],
       };
@@ -948,11 +996,21 @@ export function planChangeSet(state, operations, ctx) {
         lines = bundle.lines;
         ruleDiffs = bundle.diffs || [];
       }
-      if (op.review_method != null) fail('An Optimize node uses the review method from Settings → Optimize; review_method cannot be set per Evaluate.');
+      if (op.review_method != null) fail('Set the Optimize method as optimize.method.');
+      // Its Optimize settings, filled as the settings window fills a new Evaluate.
+      const optimize = op.optimize != null ? optimizeSettings(op.optimize) : { model: null, method: '', settings: {} };
+      const defaults = ctx.nodeDefaults?.settings || {};
+      node.reviewMethod = optimize.method || clean(defaults.default_review_method) || DEFAULT_REVIEW_METHOD;
+      node.reviewSettings = prefillReviewSettings(optimize.settings, defaults);
+      if (optimize.model) {
+        node.reviewCredentialId = optimize.model.id;
+        node.reviewModel = clean(optimize.model.model) || optimize.model.id;
+      }
       connect(run.nodeId, node.nodeId, 'run-to-score');
       registerRef(op, node.nodeId);
       return { kind: 'add', type: 'score', title: `New Evaluate "${name}"`, nodeIds: [node.nodeId],
-        lines: [`Generate "${nodeTitle(run)}" vs ground truth "${nodeTitle(groundTruth)}"`, ...lines],
+        lines: [`Generate "${nodeTitle(run)}" vs ground truth "${nodeTitle(groundTruth)}"`, ...lines,
+          `Optimize: ${optimize.model ? modelLabel(optimize.model) : 'model not set yet'} · method ${node.reviewMethod} · Max tokens ${node.reviewSettings.review_max_tokens}`],
         diffs: node.scoreMatchCode ? [{ label: 'Match code', before: '', after: node.scoreMatchCode }] : ruleDiffs };
     },
 
@@ -1021,8 +1079,8 @@ export function planChangeSet(state, operations, ctx) {
         prompt: ['name', 'note', 'text', 'text_edits', 'output'],
         dataset: ['name', 'note', 'columns', 'rows', 'row_ids'],
         process: ['name', 'code', 'primary_input', 'primary_branch'],
-        run: ['name', 'prompt', 'input', 'input_branch', 'input_mapping', 'model', 'run_params'],
-        score: ['name', 'ground_truth', 'pairing', 'comparison', 'combine', 'rule_tree', 'match_code', 'exclude_row_keys', 'include_row_keys'],
+        run: ['name', 'prompt', 'input', 'input_branch', 'input_mapping', 'model', 'run_params', 'run_max_tokens', 'run_max_retries'],
+        score: ['name', 'ground_truth', 'pairing', 'comparison', 'combine', 'rule_tree', 'match_code', 'exclude_row_keys', 'include_row_keys', 'optimize'],
         sampler: ['name', 'sampling', 'size', 'size_unit', 'rows'],
         promptReview: ['name'],
       }[node.type] || [];
@@ -1101,26 +1159,30 @@ export function planChangeSet(state, operations, ctx) {
 
       if (node.type === 'run') {
         if (node.runPending) fail(`Generate "${before}" is running; stop it before changing it.`);
-        if ('run_params' in set) {
-          // The Generate's own generation parameters, merged over its model's from Settings (the node wins).
-          let saved = {};
-          try { saved = typeof node.runSettings === 'string' ? JSON.parse(node.runSettings || '{}') : (node.runSettings || {}); } catch (_) { saved = {}; }
-          const runParams = set.run_params == null ? {} : checkRunParams(set.run_params);
-          const { run_params: _old, ...rest } = saved && typeof saved === 'object' ? saved : {};
-          const merged = Object.keys(runParams).length ? { ...rest, run_params: runParams } : rest;
-          if (Object.keys(merged).length) node.runSettings = merged;
-          else delete node.runSettings;
-          lines.push(`Generation parameters: ${Object.keys(runParams).length ? JSON.stringify(runParams) : "the model's"}`);
-        }
         if ('model' in set) {
-          // A Generate keeps the model it started with; before its first run it is still the one Create Generate sets.
+          // A Generate keeps the model it started with; before its first run it can change.
           if (runResultsExist(node) || node.runCompleted === true || node.runCompleted === '1' || node.runResumable
             || clean(node.historyRecordId) || clean(node.historyStaleRecordId)) {
             fail(`Generate "${before}" has already run, so its model is fixed. Add a new Generate (add_run) with that model instead.`);
           }
           const model = pickModel(set.model);
           node.runCredentialId = model.id;
+          node.runModel = clean(model.model) || model.id;
           lines.push(`Model: ${modelLabel(model)}`);
+        }
+        if (['model', 'run_params', 'run_max_tokens', 'run_max_retries'].some((key) => key in set)) {
+          // Its own settings: what is given replaces the value; the rest stays (a run sends only these).
+          const saved = parseObject(node.runSettings);
+          const changes = runNumberSettings(set);
+          if ('run_params' in set) changes.run_params = set.run_params == null ? {} : checkRunParams(set.run_params);
+          const info = modelInfo(clean(node.runCredentialId));
+          const { settings, notes } = prefillRunSettings({ ...saved, ...changes }, ctx.nodeDefaults?.settings || {}, { outputLimit: info.outputLimit });
+          if (Array.isArray(info.supported)) {
+            const unsupported = Object.keys(settings.run_params || {}).filter((name) => !info.supported.includes(name));
+            if (unsupported.length) fail(`Generate "${before}"'s model does not take ${unsupported.join(', ')}; remove ${unsupported.length === 1 ? 'it' : 'them'} from run_params (it takes ${info.supported.join(', ') || 'none'}).`);
+          }
+          node.runSettings = settings;
+          lines.push(runSettingsLine(settings), ...notes);
         }
         if ('prompt' in set || 'input' in set || 'input_branch' in set || 'input_mapping' in set) {
           // As on the canvas: without History, a Generate's Prompt, input and mapping lock once it has results.
@@ -1153,6 +1215,17 @@ export function planChangeSet(state, operations, ctx) {
         }
       }
 
+      if (node.type === 'score' && 'optimize' in set) {
+        const optimize = optimizeSettings(set.optimize);
+        if (optimize.model) {
+          node.reviewCredentialId = optimize.model.id;
+          node.reviewModel = clean(optimize.model.model) || optimize.model.id;
+        }
+        if (optimize.method) node.reviewMethod = optimize.method;
+        node.reviewSettings = { ...prefillReviewSettings(node.reviewSettings, ctx.nodeDefaults?.settings || {}), ...optimize.settings };
+        lines.push(`Optimize: ${node.reviewModel || node.reviewCredentialId || 'model not set'} · method ${node.reviewMethod || DEFAULT_REVIEW_METHOD} · `
+          + Object.entries(optimize.settings).map(([key, value]) => `${key} ${value}`).join(', '));
+      }
       if (node.type === 'score') {
         if (['exclude_row_keys', 'include_row_keys'].some((key) => key in set)) {
           if (keys.some((key) => !['name', 'exclude_row_keys', 'include_row_keys'].includes(key))) fail('Change row inclusion separately from Evaluate inputs or rules.');

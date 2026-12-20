@@ -1,0 +1,94 @@
+/**
+ * What a node's settings can hold and how a new node is filled (NODE_SETTINGS_DESIGN_CN.md), shared by the
+ * settings form (nodeSettingsForm.js) and the Agent's changes (agent/operations/changeSet.js). The rules
+ * match backend/node_settings.py (prefill_run_settings / prefill_review_settings). Pure.
+ */
+
+export const RUN_NODE_DEFAULTS = { run_max_tokens: 8192, run_max_retries: 2 };
+export const REVIEW_NODE_DEFAULTS = {
+  review_max_tokens: 32768, review_max_failed_rows: 30, optimization_max_trials: 40, engine_exploration: 'low',
+  engine_few_shot: true, gepa_max_iterations: 15, miprov2_num_trials: 10, bootstrap_fewshot_num_candidates: 10,
+  textgrad_num_steps: 6, copro_breadth: 6, copro_depth: 3, simba_max_steps: 8, ape_rounds: 1, evoprompt_generations: 10,
+};
+/** Sent by a new Generate when its model takes them (the author's decision: replayable by default). */
+export const PREFILL_RUN_PARAMS = { temperature: 0, seed: 42 };
+export const DEFAULT_REVIEW_METHOD = 'annobio_engine_v2';
+
+export const RUN_FIELDS = [
+  { key: 'run_max_tokens', label: 'Max tokens', type: 'int', min: 256, max: 131072 },
+  { key: 'run_max_retries', label: 'Max retries on error', type: 'int', min: 0, max: 5 },
+];
+
+const DSPY = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'];
+/** Optimize settings, as Settings → Optimize lists them; `methods` limits a field to those methods. */
+export const REVIEW_FIELDS = [
+  { key: 'review_max_tokens', label: 'Max tokens', type: 'int', min: 256, max: 131072 },
+  { key: 'review_max_failed_rows', label: 'Max failed inputs per Optimize', type: 'int', min: 1, max: 200, methods: DSPY },
+  { key: 'gepa_max_iterations', label: 'GEPA max iterations', type: 'int', min: 4, max: 200, methods: ['gepa'] },
+  { key: 'miprov2_num_trials', label: 'MIPROv2 trials', type: 'int', min: 4, max: 200, methods: ['miprov2'] },
+  { key: 'bootstrap_fewshot_num_candidates', label: 'BootstrapFewShot candidates', type: 'int', min: 2, max: 100, methods: ['bootstrap_fewshot'] },
+  { key: 'textgrad_num_steps', label: 'TextGrad steps', type: 'int', min: 2, max: 50, methods: ['textgrad'] },
+  { key: 'copro_breadth', label: 'COPRO breadth', type: 'int', min: 2, max: 30, methods: ['copro'] },
+  { key: 'copro_depth', label: 'COPRO depth', type: 'int', min: 1, max: 10, methods: ['copro'] },
+  { key: 'simba_max_steps', label: 'SIMBA steps', type: 'int', min: 2, max: 40, methods: ['simba'] },
+  { key: 'ape_rounds', label: 'APE rounds', type: 'int', min: 1, max: 50, methods: ['ape'] },
+  { key: 'evoprompt_generations', label: 'EvoPrompt generations', type: 'int', min: 1, max: 50, methods: ['evoprompt'] },
+  { key: 'engine_exploration', label: 'Exploration intensity', type: 'choice', choices: ['low', 'medium', 'high'], methods: [DEFAULT_REVIEW_METHOD] },
+  { key: 'optimization_max_trials', label: 'Click-to-Optimize search size', type: 'int', min: 4, max: 200, methods: [DEFAULT_REVIEW_METHOD] },
+  { key: 'engine_few_shot', label: 'Enable few-shot optimization', type: 'bool', methods: [DEFAULT_REVIEW_METHOD] },
+];
+
+export function parseObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ...raw };
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/** A field's value from its text (or a value): {value} (null when blank), or {error}. */
+export function readField(field, raw) {
+  if (field.type === 'bool') return typeof raw === 'boolean' ? { value: raw } : { error: 'Must be true or false.' };
+  const text = String(raw ?? '').trim();
+  if (!text) return { value: null };
+  if (field.type === 'choice') return field.choices.includes(text) ? { value: text } : { error: `Choose one of ${field.choices.join(', ')}.` };
+  const number = Number(text);
+  const integer = field.type === 'int' || field.type === 'integer';
+  if (!Number.isFinite(number) || (integer && !Number.isInteger(number))) return { error: integer ? 'Enter a whole number.' : 'Enter a number.' };
+  if (number < field.min || number > field.max) return { error: `Must be between ${field.min} and ${field.max}.` };
+  return { value: number };
+}
+
+const builtIn = (value, fallback) => (value != null && typeof value === typeof fallback ? value : fallback);
+
+/**
+ * A new Generate's runSettings: what it has, then Max tokens / Max retries from Settings' defaults for new
+ * nodes, Max tokens lowered to the model's output limit (with a note), then temperature 0 / seed 42 when the
+ * model takes them (only when it has no run_params yet and its parameters are known). {settings, notes}.
+ */
+export function prefillRunSettings(current, defaults = {}, { supported = null, outputLimit = null } = {}) {
+  const settings = parseObject(current);
+  const notes = [];
+  for (const [key, fallback] of Object.entries(RUN_NODE_DEFAULTS)) {
+    if (settings[key] == null) settings[key] = Number.isInteger(defaults[key]) ? defaults[key] : fallback;
+  }
+  if (outputLimit && settings.run_max_tokens > outputLimit) {
+    notes.push(`Max tokens lowered from ${settings.run_max_tokens} to ${outputLimit}, the model's output limit.`);
+    settings.run_max_tokens = Math.max(256, outputLimit);
+  }
+  if (!('run_params' in settings) && Array.isArray(supported)) {
+    settings.run_params = Object.fromEntries(Object.entries(PREFILL_RUN_PARAMS).filter(([name]) => supported.includes(name)));
+  }
+  return { settings, notes };
+}
+
+/** A new Optimize's reviewSettings: what it has, then Settings' defaults for new nodes, then the built-in values. */
+export function prefillReviewSettings(current, defaults = {}) {
+  const settings = parseObject(current);
+  for (const [key, fallback] of Object.entries(REVIEW_NODE_DEFAULTS)) {
+    if (settings[key] == null) settings[key] = builtIn(defaults[key], fallback);
+  }
+  return settings;
+}

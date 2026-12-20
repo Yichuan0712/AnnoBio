@@ -31,9 +31,9 @@ function canvas(result = reviewResult()) {
     { ...dataset('raw', 'Raw', 'input'), datasetContent: table(['text'], [['a'], ['b'], ['c'], ['d']]) },
     { type: 'dataset', nodeId: 'gt', name: 'GT', datasetContent: table(['a', 'b', 'c'], [['a', 'b', 'c'], ['A', 'B', 'C']]) },
     { type: 'prompt', nodeId: 'p', name: 'Prompt', text: 'Read {text}', outputFormat: { returnShape: 'single', fields: ['a', 'b', 'c'].map((key) => ({ key, type: 'str' })) } },
-    { type: 'run', nodeId: 'r', runName: 'Run', runResults: JSON.stringify([{ row_index: 0, input_row_index: 0, output: { a: 'bad' } }]), runInputToColumn: '{"text":"text"}' },
-    { type: 'score', nodeId: 's', scoreName: 'Evaluate', historyRecordId: 'evaluation-1', scoreGroundTruthId: 'gt', scoreMapping: tree(), reviewResult: JSON.stringify({ comparison_rows: [comparison(0)] }) },
-    { type: 'promptReview', nodeId: 'rev', promptReviewName: 'Optimize', evaluateRecordId: 'evaluation-1', evaluateNodeId: 's', reviewResult: JSON.stringify(result) },
+    { type: 'run', nodeId: 'r', runName: 'Run', runCredentialId: 'cred', runResults: JSON.stringify([{ row_index: 0, input_row_index: 0, output: { a: 'bad' } }]), runInputToColumn: '{"text":"text"}' },
+    { type: 'score', nodeId: 's', scoreName: 'Evaluate', reviewCredentialId: 'cred', historyRecordId: 'evaluation-1', scoreGroundTruthId: 'gt', scoreMapping: tree(), reviewResult: JSON.stringify({ comparison_rows: [comparison(0)] }) },
+    { type: 'promptReview', nodeId: 'rev', promptReviewName: 'Optimize', reviewSettings: { optimization_max_trials: 4 }, evaluateRecordId: 'evaluation-1', evaluateNodeId: 's', reviewResult: JSON.stringify(result) },
   ], connections: [data('raw', 'r'), { type: 'prompt-to-run', fromId: 'p', toId: 'r' },
     { type: 'run-to-score', fromId: 'r', toId: 's' }, { type: 'score-to-prompt-review', fromId: 's', toId: 'rev' }] };
 }
@@ -43,7 +43,7 @@ const response = (value) => ({ ok: true, status: 200, json: async () => value })
 async function withSettings(action) {
   const previous = globalThis.fetch;
   globalThis.fetch = async (url) => response(String(url).endsWith('/api/settings')
-    ? { default_run_credential_id: 'cred', default_review_credential_id: 'cred', python_path: 'python', optimization_max_trials: 4 }
+    ? { python_path: 'python' }
     : { models: [] });
   try { return await action(); } finally { globalThis.fetch = previous; }
 }

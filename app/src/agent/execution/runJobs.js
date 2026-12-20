@@ -7,6 +7,7 @@
 import { nodeTypeLabel } from '../../nodeLabels.js';
 import { BACKEND_API_BASE } from '../../backendConfig.js';
 import { testedModels } from '../../modelPicker.js';
+import { parseObject } from '../../nodeSettingsDefaults.js';
 import { displayCell } from '../../datasetContent.js';
 import { processPrimarySource, runInputSource, stepInputWaitingMessage, stepSourceLabel } from '../../stepInputs.js';
 import { stepOutputTable } from '../../stepOutputs.js';
@@ -29,6 +30,13 @@ const CHARS_PER_TOKEN = 4;
 const OUTPUT_TOKENS_PER_FIELD = 40;
 const TABLE_ROWS_GUESS = 3;
 class RunRequestError extends Error {}
+
+/** "Max tokens 8192 · Max retries 2 · temperature 0, seed 42" (what a Generate sends). */
+function runSettingsText(raw) {
+  const settings = parseObject(raw);
+  const params = Object.entries(settings.run_params || {}).map(([name, value]) => `${name} ${value}`);
+  return `Max tokens ${settings.run_max_tokens ?? 8192} · Max retries ${settings.run_max_retries ?? 2} · ${params.length ? params.join(', ') : 'no generation parameters sent'}`;
+}
 
 function fail(message) {
   throw new RunRequestError(message);
@@ -105,9 +113,11 @@ function previewRun(job, ctx) {
   const inspection = inspectWorkflowNode(ctx.state, run.nodeId, { extractInputFields: ctx.extractInputFields });
   const problem = inspection.diagnostics.find((d) => /has no input|without a column|not connected/.test(d));
   if (problem) fail(`Generate "${nodeTitle(run)}": ${problem}`);
-  const credentialId = String(run.runCredentialId || ctx.settings.default_run_credential_id || '').trim();
+  // Its own model and settings only (NODE_SETTINGS_DESIGN_CN.md): no Settings default.
+  const credentialId = String(run.runCredentialId || '').trim();
+  if (!credentialId) fail(`Generate "${nodeTitle(run)}" has no model. Set one with update (set.model) or in its settings.`);
   const credential = ctx.credentialsById.get(credentialId);
-  if (!credential) fail(`Generate "${nodeTitle(run)}" has no usable model credential: set a default Generate model in Settings.`);
+  if (!credential) fail(`Generate "${nodeTitle(run)}" uses a credential that is not on this computer${run.runModel ? ` (${run.runModel})` : ''}; set another model with update (set.model).`);
 
   const input = runInputTable(ctx.state, run);
   const done = new Set(runResultsOf(run).map((r) => r?.input_row_index).filter((i) => typeof i === 'number'));
@@ -134,7 +144,8 @@ function previewRun(job, ctx) {
 
   const lines = [
     `${pendingRows.length} row${pendingRows.length === 1 ? '' : 's'} of "${stepSourceLabel(ctx.state, runInputSource(ctx.state, run.nodeId))}"${done.size ? ` (continuing after ${done.size} done)` : ''}`,
-    `Model: ${credentialLabel(credential)}${run.runCredentialId ? '' : ' (default Generate model)'}`,
+    `Model: ${credentialLabel(credential)}`,
+    `Settings: ${runSettingsText(run.runSettings)}`,
     `≈ ${Math.round(inputTokens).toLocaleString('en-US')} input and ${Math.round(outputTokens).toLocaleString('en-US')} output tokens`
       + (usd != null ? `, about ${formatUsd(usd)}` : ''),
   ];
@@ -200,31 +211,34 @@ async function previewReview(job, ctx) {
   if (picked && !testedModels([...ctx.credentialsById.values()]).some((c) => c.id === picked)) {
     fail(`model "${picked}" is not a tested model; use an id from the workspace summary's Models list.`);
   }
-  const credentialId = String(picked || existing?.reviewCredentialId || score.reviewCredentialId || ctx.settings.default_review_credential_id || '').trim();
+  const credentialId = String(picked || existing?.reviewCredentialId || score.reviewCredentialId || '').trim();
   const credential = ctx.credentialsById.get(credentialId);
-  if (!credential) fail('No usable Optimize model: set a default Optimize model in Settings.');
+  if (!credential) fail(credentialId ? 'The Optimize model\'s credential is not on this computer; pass model or set optimize.model on the Evaluate.'
+    : 'This Evaluate has no Optimize model: pass model, or set optimize.model on the Evaluate with update.');
   const rows = existing ? JSON.parse(existing.reviewResult || '{}').comparison_rows || [] : await ctx.getScoreComparisonRows(score.nodeId);
   const failingInputs = new Set(rows.filter((r) => r?.matched !== true).map((r) => r?.input_row_index ?? r?.row_index)).size;
   // The AnnoBio Optimizer (the default, also for a removed method id) diagnoses as many failed inputs as its
   // exploration intensity allows; the other methods use "Max failed inputs per Optimize".
-  const methodId = String(score.reviewMethod || ctx.settings.default_review_method || '').trim();
+  // The Evaluate's own Optimize settings (no Settings fallback; built-in values for what it leaves out).
+  const methodId = String(score.reviewMethod || '').trim();
+  const reviewSettings = parseObject(score.reviewSettings);
   const otherMethod = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'].includes(methodId);
   const cap = otherMethod
-    ? (Number(ctx.settings.review_max_failed_rows) || 30)
-    : ({ low: 4, medium: 8, high: 16 }[ctx.settings.engine_exploration] || 4);
+    ? (Number(reviewSettings.review_max_failed_rows) || 30)
+    : ({ low: 4, medium: 8, high: 16 }[reviewSettings.engine_exploration] || 4);
   const analysed = Math.min(failingInputs, cap);
   // APE and EvoPrompt (review_prompt_search.py) score candidate prompts on the evaluated inputs with the Generate model.
   const inputs = new Set(rows.map((r) => r?.input_row_index ?? r?.row_index)).size;
-  const search = promptSearchPreview(methodId, inputs, ctx.settings);
+  const search = promptSearchPreview(methodId, inputs, reviewSettings);
   const lines = [
-    `${existing ? 'Resumes the existing Optimize' : 'Adds an Optimize node'} on Evaluate "${nodeTitle(score)}" (method: ${score.reviewMethod || ctx.settings.default_review_method || 'default'})`,
+    `${existing ? 'Resumes the existing Optimize' : 'Adds an Optimize node'} on Evaluate "${nodeTitle(score)}" (method: ${score.reviewMethod || 'annobio_engine_v2'})`,
     `Model: ${credentialLabel(credential)}`,
     !rows.length
       ? 'The Evaluate node has no comparison rows yet (its Run or ground truth may be incomplete), so the Optimize may find nothing to fix.'
       : search
       ? search.line
       : failingInputs
-      ? `Analyses ${analysed} failing input${analysed === 1 ? '' : 's'}${failingInputs > cap ? ` (of ${failingInputs}, capped in Settings)` : ''}: about one model call each plus a few to group issues and draft edits; the exact number depends on the method.`
+      ? `Analyses ${analysed} failing input${analysed === 1 ? '' : 's'}${failingInputs > cap ? ` (of ${failingInputs}, capped in the Evaluate's Optimize settings)` : ''}: about one model call each plus a few to group issues and draft edits; the exact number depends on the method.`
       : 'Every row currently matches, so the review has little to work with.',
   ];
   return { kind: existing ? 'resume_review' : 'review', title: `${existing ? 'Resume Optimize' : 'Optimize prompt'} using "${nodeTitle(score)}"`, nodeIds: [existing?.nodeId || score.nodeId], lines, usd: null, calls: search && rows.length ? search.calls : analysed, priced: false,
@@ -260,7 +274,8 @@ function previewSuggestionOptimization(job, ctx) {
   const suggestion = (result.suggestions || []).find((entry) => String(entry.suggestion_id) === id);
   if (!suggestion || String(suggestion.source).toLowerCase() === 'assistant') fail('Choose an existing generated suggestion_id.');
   if (result.verify_states?.[id] !== 'optimization') fail('Verify the suggestion first; it must have a completed verification that did not fully pass.');
-  const trials = Math.min(200, Math.max(4, Number(ctx.settings.optimization_max_trials) || 40));
+  // The Optimize node's own search size (copied from its Evaluate when it was made).
+  const trials = Math.min(200, Math.max(4, Number(parseObject(review.reviewSettings).optimization_max_trials) || 40));
   return { kind: 'optimize_suggestion', title: `Optimize suggestion ${id} of "${nodeTitle(review)}"`, nodeIds: [review.nodeId],
     lines: [`Searches wording variants for up to ${trials} trials, using target inputs and up to two regression inputs.`,
       'Uses model calls. Appends a new unapplied suggestion; its quality must be verified separately.'],
@@ -354,7 +369,7 @@ function previewVerify(job, ctx) {
   });
   if (!toVerify.length) fail(`The chosen suggestions of Optimize "${nodeTitle(review)}" already have verification results; read them with inspect_node.`);
   const run = upstream(ctx.state, upstream(ctx.state, review.nodeId, 'score-to-prompt-review')?.nodeId, 'run-to-score');
-  const credential = ctx.credentialsById.get(String(result.run_credential_id || run?.runCredentialId || ctx.settings.default_run_credential_id || '').trim());
+  const credential = ctx.credentialsById.get(String(result.run_credential_id || run?.runCredentialId || '').trim());
   return {
     kind: 'verify',
     title: `Verify ${toVerify.length} suggestion${toVerify.length === 1 ? '' : 's'} of Optimize "${nodeTitle(review)}"`,

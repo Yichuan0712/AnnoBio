@@ -34,14 +34,50 @@ test('new Generate defaults avoid legacy default names without migrating stored 
   assert.equal(result.items[0].title, 'New Generate "Generate 2"');
 });
 
-// Users have no per-Generate model or settings and no per-Score review method (Settings holds them),
-// so neither does the Agent.
-test('a new Generate without a model uses the model chosen in Settings → Generate', () => {
+// The Agent fills a new node's settings as the settings window does (no window), and says what it used.
+test('a new Generate gets the defaults for new nodes; temperature 0 and seed 42 once its model is known', () => {
   const result = plan([addRun()]);
   const run = result.state.nodes.find((node) => node.nodeId === result.refs.$run);
   assert.equal(run.runCredentialId, undefined);
-  assert.equal(run.runSettings, undefined);
-  assert.ok(result.items[0].lines.includes('Model: the default Generate model (Settings → Generate)'));
+  assert.deepEqual(run.runSettings, { run_max_tokens: 8192, run_max_retries: 2 });
+  assert.ok(result.items[0].lines.includes('Model: not set yet (it cannot run until one is chosen)'));
+  assert.ok(result.items[0].lines.includes('Filled in: run_max_tokens, run_max_retries (defaults for new nodes)'));
+  const models = new Map([['cred-a', { id: 'cred-a', provider: 'openai', model: 'gpt-4o-mini' }]]);
+  const nodeDefaults = { settings: { run_max_tokens: 20000, run_max_retries: 1 }, modelInfo: new Map([['cred-a', { supported: ['temperature', 'seed'], outputLimit: 16384 }]]) };
+  const picked = planChangeSet(canvas(), [addRun({ model: 'cred-a', run_max_retries: 3 })], { extractInputFields, models, nodeDefaults });
+  const node = picked.state.nodes.find((item) => item.nodeId === picked.refs.$run);
+  assert.equal(node.runModel, 'gpt-4o-mini');
+  assert.deepEqual(node.runSettings, { run_max_retries: 3, run_max_tokens: 16384, run_params: { temperature: 0, seed: 42 } });
+  const lines = picked.items[0].lines;
+  assert.ok(lines.includes('Settings: Max tokens 16384 · Max retries 3 · temperature 0, seed 42'));
+  assert.ok(lines.includes("Max tokens lowered from 20000 to 16384, the model's output limit."));
+  assert.throws(() => plan([addRun({ run_max_tokens: 10 })]), /between 256 and 131072/);
+});
+
+test('the Agent changes a Generate\'s settings on request; a parameter its model does not take is refused', () => {
+  const models = new Map([['cred-a', { id: 'cred-a', model: 'm' }]]);
+  const nodeDefaults = { settings: {}, modelInfo: new Map([['cred-a', { supported: ['temperature'], outputLimit: null }]]) };
+  const base = canvas();
+  base.nodes.find((n) => n.nodeId === 'r').runCredentialId = 'cred-a';
+  base.nodes.find((n) => n.nodeId === 'r').runSettings = { run_max_tokens: 4096, run_max_retries: 2, run_params: { temperature: 0 } };
+  const changed = planChangeSet(base, [{ op: 'update', node: 'r', set: { run_max_tokens: 2048, run_params: { temperature: 0.5 } } }], { extractInputFields, models, nodeDefaults });
+  assert.deepEqual(changed.state.nodes.find((n) => n.nodeId === 'r').runSettings, { run_max_tokens: 2048, run_max_retries: 2, run_params: { temperature: 0.5 } });
+  assert.ok(changed.items[0].lines.includes('Settings: Max tokens 2048 · Max retries 2 · temperature 0.5'));
+  assert.throws(() => planChangeSet(base, [{ op: 'update', node: 'r', set: { run_params: { seed: 1 } } }], { extractInputFields, models, nodeDefaults }), /does not take seed/);
+});
+
+test('an Evaluate gets Optimize settings, which the Agent can set and change', () => {
+  const models = new Map([['cred-a', { id: 'cred-a', model: 'o3' }]]);
+  const ctx = { extractInputFields, models, nodeDefaults: { settings: { default_review_method: 'gepa', review_max_tokens: 9000 } } };
+  const base = canvas();
+  const changed = planChangeSet(base, [{ op: 'update', node: 's', set: { optimize: { model: 'cred-a', method: 'miprov2', miprov2_num_trials: 20 } } }], ctx);
+  const node = changed.state.nodes.find((n) => n.type === 'score');
+  assert.equal(node.reviewCredentialId, 'cred-a');
+  assert.equal(node.reviewModel, 'o3');
+  assert.equal(node.reviewMethod, 'miprov2');
+  assert.equal(node.reviewSettings.miprov2_num_trials, 20);
+  assert.equal(node.reviewSettings.review_max_tokens, 9000);
+  assert.throws(() => planChangeSet(base, [{ op: 'update', node: node.nodeId, set: { optimize: { temperature: 1 } } }], ctx), /cannot set temperature/);
 });
 
 test('a Generate and a Process the Agent adds read their inputs through data connections', () => {
@@ -68,9 +104,16 @@ test('the Agent cannot choose a review method on a Score', () => {
   assert.throws(() => plan([{ op: 'add_score', run: 'r', ground_truth: 'gt', comparison: [{ field: 'answer', ground_truth_columns: ['answer'] }], review_method: 'gepa' }]), ChangeSetError);
 });
 
-test('inspect_node does not report per-Generate settings', () => {
-  const inspected = inspectWorkflowNode(canvas(), 'r', { extractInputFields });
-  assert.equal('settings' in inspected.details, false);
+test('inspect_node reports the settings a Generate sends and an Evaluate\'s Optimize settings', () => {
+  const state = canvas();
+  state.nodes.find((n) => n.nodeId === 'r').runSettings = { run_max_tokens: 4096, run_params: { seed: 42 } };
+  state.nodes.find((n) => n.nodeId === 'r').runCredentialId = 'gone';
+  state.nodes.find((n) => n.nodeId === 'r').runModel = 'gpt-4o';
+  const run = inspectWorkflowNode(state, 'r', { extractInputFields }).details;
+  assert.deepEqual(run.settings, { run_max_tokens: 4096, run_params: { seed: 42 } });
+  assert.match(run.model, /not on this computer \(gpt-4o\)/);
+  const score = inspectWorkflowNode(state, 's', { extractInputFields }).details;
+  assert.equal(score.optimize.model, 'none set (it cannot run until one is chosen)');
 });
 
 test('the summary lists pipelines as the Pipeline panel shows them', async () => {
@@ -187,11 +230,11 @@ test('the summary names a step input by the step it reads', async () => {
 test('a Generate can carry its own generation parameters and output fields their allowed values', () => {
   const added = plan([addRun({ run_params: { temperature: 0, seed: 7 } })]);
   const node = added.state.nodes.find((item) => item.nodeId === added.refs.$run);
-  assert.deepEqual(node.runSettings, { run_params: { temperature: 0, seed: 7 } });
+  assert.deepEqual(node.runSettings, { run_params: { temperature: 0, seed: 7 }, run_max_tokens: 8192, run_max_retries: 2 });
   const updated = plan([{ op: 'update', node: 'r', set: { run_params: { top_p: 0.5 } } }]);
-  assert.deepEqual(updated.state.nodes.find((item) => item.nodeId === 'r').runSettings, { run_params: { top_p: 0.5 } });
+  assert.deepEqual(updated.state.nodes.find((item) => item.nodeId === 'r').runSettings.run_params, { top_p: 0.5 });
   const cleared = plan([{ op: 'update', node: 'r', set: { run_params: null } }]);
-  assert.equal(cleared.state.nodes.find((item) => item.nodeId === 'r').runSettings, undefined);
+  assert.deepEqual(cleared.state.nodes.find((item) => item.nodeId === 'r').runSettings.run_params, {});
   assert.throws(() => plan([addRun({ run_params: { max_tokens: 5 } })]), ChangeSetError);
   const prompt = plan([{ op: 'add_prompt', ref: '$p', name: 'Pick', text: 'Pick from {text}', output: { return_shape: 'single', fields: [
     { key: 'label', type: 'str', description: 'yes or no', enum: ['yes', 'no'] },

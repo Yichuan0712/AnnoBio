@@ -4,6 +4,7 @@
  * through a node's table (dataset rows, run results, process outputs, score comparisons).
  */
 import { generateDisplayName, nodeTypeLabel } from '../../nodeLabels.js';
+import { parseObject } from '../../nodeSettingsDefaults.js';
 import { buildFullScoreMetricsFromComparisonRows, mergeScoreMetricsWithPrf } from './scoreComparisonPrf.js';
 import { cloneCell, displayCell, isAssetCell, normalizeDatasetContent } from '../../datasetContent.js';
 import { sampledOutputs, samplerQuota } from '../../samplerQuota.js';
@@ -188,15 +189,13 @@ function datasetProducer(node, canvasState, nodeLookup) {
   return { kind: 'imported or created directly' };
 }
 
-function credentialLabel(credentialId, options) {
+/** A node's model: there is no default model (NODE_SETTINGS_DESIGN_CN.md), so a node without one cannot run. */
+function credentialLabel(credentialId, options, modelName = '') {
   const id = normalizeNodeId(credentialId);
   const credential = id ? options.credentialsById?.get(id) : null;
   if (credential) return [credential.provider, credential.model].filter(Boolean).join(' / ');
-  if (id) return 'a credential that no longer exists';
-  const fallback = options.defaultRunCredential;
-  return fallback
-    ? `default Generate credential (${[fallback.provider, fallback.model].filter(Boolean).join(' / ')})`
-    : 'default Generate credential (none set)';
+  if (id) return `a credential that is not on this computer${modelName ? ` (${modelName})` : ''}; choose another model`;
+  return 'none set (it cannot run until one is chosen)';
 }
 
 function inspectPrompt(node, ctx, options) {
@@ -362,7 +361,9 @@ function inspectRun(node, ctx, options) {
       prompt,
       input: inputSource,
       inputMapping: mapping,
-      model: credentialLabel(node.runCredentialId, options),
+      model: credentialLabel(node.runCredentialId, options, node.runModel),
+      // What it sends: its own settings, and nothing from Settings.
+      settings: parseObject(node.runSettings),
       status: runStatus(node, results, inputRowCount),
       progressPercent: Number(node.runProgress) || (node.runCompleted ? 100 : 0),
       inputRows: inputRowCount,
@@ -445,7 +446,7 @@ function basicScoreMetrics(rows) {
   }, rows);
 }
 
-function inspectScore(node, ctx) {
+function inspectScore(node, ctx, options = {}) {
   const reviewResult = parseJsonObject(node.reviewResult, {});
   const comparisonRows = safeArray(reviewResult.comparison_rows);
   const run = upstreamOfType(ctx.canvasState, ctx.nodeLookup, ctx.nodeId, 'run');
@@ -469,6 +470,7 @@ function inspectScore(node, ctx) {
       executionStatus: node.scoreMatchPending === true ? 'running'
         : usesCode && node.scoreMatchInterrupted === true ? 'interrupted; ready to resume' : undefined,
       reviewMethod: node.reviewMethod || 'default',
+      optimize: { model: credentialLabel(node.reviewCredentialId, options, node.reviewModel), method: node.reviewMethod || null, settings: parseObject(node.reviewSettings) },
       excludedRows: node.scoreRowExcludedFromScoring ?? undefined,
       metrics: basicScoreMetrics(comparisonRows),
       comparisonRows: comparisonRows.length,

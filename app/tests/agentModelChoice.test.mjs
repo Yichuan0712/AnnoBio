@@ -29,17 +29,17 @@ function canvas() {
 const plan = (state, operations, extra = {}) => planChangeSet(state, operations, { extractInputFields, models, ...extra });
 const find = (result, ref) => result.state.nodes.find((node) => node.nodeId === (result.refs[ref] || ref));
 
-test('add_run takes a tested model as the Create Generate picker does, else leaves the Settings default', () => {
+test('add_run takes a tested model; without one the Generate has no model (no Settings default)', () => {
   const picked = plan(canvas(), [{ op: 'add_run', ref: '$g', prompt: 'p', input: 'raw', input_mapping: { text: 'text' }, model: 'strong' }]);
   assert.equal(find(picked, '$g').runCredentialId, 'strong');
   assert.match(picked.items[0].lines.join('\n'), /Model: openrouter \/ strong-model/);
   const fallback = plan(canvas(), [{ op: 'add_run', ref: '$g', prompt: 'p', input: 'raw', input_mapping: { text: 'text' } }]);
   assert.equal(find(fallback, '$g').runCredentialId, undefined);
-  assert.match(fallback.items[0].lines.join('\n'), /default Generate model/);
+  assert.match(fallback.items[0].lines.join('\n'), /Model: not set yet/);
   assert.throws(() => plan(canvas(), [{ op: 'add_run', prompt: 'p', model: 'broken' }]), /tested model.*fast, strong/);
   assert.throws(() => plan(canvas(), [{ op: 'add_run', prompt: 'p', model: 'fast' }], { models: new Map() }), /no tested models/);
   assert.throws(() => plan(canvas(), [{ op: 'add_run', prompt: 'p', credential_id: 'fast' }]), /as model/);
-  assert.throws(() => plan(canvas(), [{ op: 'add_run', prompt: 'p', settings: { max_tokens: 5 } }]), /settings cannot be set/);
+  assert.throws(() => plan(canvas(), [{ op: 'add_run', prompt: 'p', settings: { max_tokens: 5 } }]), /run_max_tokens, run_max_retries and run_params/);
 });
 
 test('update changes a Generate model only before its first run', () => {
@@ -94,7 +94,7 @@ test('a proposal is planned with the tested models and the Evaluate table from t
 test('a review job takes a tested model like the picker beside Optimize prompt; resume keeps its own', async () => {
   const previous = globalThis.fetch;
   globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => (String(url).endsWith('/api/settings')
-    ? { default_review_credential_id: 'fast' } : { models: [] }) });
+    ? { default_review_credential_id: 'fast' } : { models: [] }) });  // not read: no Settings default
   try {
     const state = canvas();
     let created = null;
@@ -107,8 +107,13 @@ test('a review job takes a tested model like the picker beside Optimize prompt; 
     assert.match(preview.items[0].lines.join('\n'), /Model: openrouter \/ strong-model/);
     await executeRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'strong' }] }, env);
     assert.equal(created.reviewCredentialId, 'strong');
+    created = null;
+    const none = await executeRunRequest({ jobs: [{ kind: 'review', score: 's' }] }, env);
+    assert.equal(created, null, 'no Optimize model: the Settings default is not used');
+    assert.equal(none.status, 'failed');
+    state.nodes.find((node) => node.nodeId === 's').reviewCredentialId = 'fast';
     await executeRunRequest({ jobs: [{ kind: 'review', score: 's' }] }, env);
-    assert.equal(created.reviewCredentialId, '');
+    assert.equal(created.reviewCredentialId, '');  // the Evaluate's own model is used as it is
     const untested = await previewRunRequest({ jobs: [{ kind: 'review', score: 's', model: 'broken' }] }, env);
     assert.match(untested.error, /not a tested model/);
     state.nodes.push({ type: 'promptReview', nodeId: 'rev', reviewInterrupted: true, evaluateRecordId: 'evaluation-1',
@@ -121,10 +126,10 @@ test('a review job takes a tested model like the picker beside Optimize prompt; 
   }
 });
 
-test('the workspace summary lists the models the pickers offer, marking the defaults', async () => {
+test('the workspace summary lists the models the pickers offer (there are no default models)', async () => {
   const options = { extractInputFields, credentialsById, defaultRunCredential: credentials[0], defaultReviewCredential: credentials[1] };
   const summary = await buildWorkspaceSummary(canvas(), options);
-  assert.match(summary, /Models \(tested in Settings → Credentials; pass the id in brackets as model\):\n- openrouter \/ fast-model \[fast\] \(default Generate\)\n- openrouter \/ strong-model \[strong\] \(default Optimize\)$/);
+  assert.match(summary, /Models \(tested in Settings → Credentials; pass the id in brackets as model\):\n- openrouter \/ fast-model \[fast\]\n- openrouter \/ strong-model \[strong\]$/);
   assert.doesNotMatch(summary, /broken/);
   assert.match(await buildWorkspaceSummary({ nodes: [], connections: [] }, options), /^The canvas is empty\.\n\nModels/);
   assert.match(await buildWorkspaceSummary(canvas(), { extractInputFields, credentialsById: new Map() }), /Models: none tested/);

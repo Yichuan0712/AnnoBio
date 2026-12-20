@@ -7,6 +7,7 @@
 import { BACKEND_API_BASE } from '../../backendConfig.js';
 import { testedModels } from '../../modelPicker.js';
 import { planChangeSet } from './changeSet.js';
+import { parseObject } from '../../nodeSettingsDefaults.js';
 import { sourceJob, sourceOptions, sourcesForImports } from './sourceImports.js';
 
 /** Keep the full canvas API: History operations need more than table-editing methods. */
@@ -84,6 +85,39 @@ async function attachmentsFor(operations, workspace, { store = false, onStatus, 
 /** The models the Create Generate and Optimize prompt pickers offer, by credential id. */
 const pickableModels = (workspace) => new Map(testedModels([...(workspace.credentialsById?.values() || [])]).map((c) => [c.id, c]));
 
+/**
+ * What the settings of the nodes these operations add or change are filled from, as the settings window
+ * fills them: Settings' defaults for new nodes, and for each model involved the generation parameters it
+ * takes and its output limit (POST /api/node-settings/prefill). Only fetched when an operation needs it.
+ */
+async function nodeDefaultsFor(operations, workspace) {
+  const ops = (operations || []).filter((op) => ['add_run', 'add_score'].includes(op?.op)
+    || (op?.op === 'update' && op.set && ['model', 'run_params', 'run_max_tokens', 'run_max_retries', 'optimize'].some((key) => key in op.set)));
+  if (!ops.length) return undefined;
+  const state = workspace.getCanvasState();
+  const ids = new Set();
+  for (const op of ops) {
+    if (op.op === 'add_run' && op.model) ids.add(String(op.model).trim());
+    if (op.op === 'update') {
+      if (op.set.model) ids.add(String(op.set.model).trim());
+      const node = (state?.nodes || []).find((n) => n.nodeId === op.node);
+      if (node?.runCredentialId) ids.add(String(node.runCredentialId).trim());
+    }
+  }
+  const post = (body) => fetch(`${BACKEND_API_BASE}/api/node-settings/prefill`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+  const [settings, ...infos] = await Promise.all([
+    fetch(`${BACKEND_API_BASE}/api/settings`).then((res) => (res.ok ? res.json() : {})).catch(() => ({})),
+    ...[...ids].map((id) => post({ type: 'run', credential_id: id, settings: {} })),
+  ]);
+  const modelInfo = new Map([...ids].map((id, i) => [id, {
+    supported: Array.isArray(infos[i]?.supported_params) ? infos[i].supported_params : null,
+    outputLimit: Number(infos[i]?.output_limit) || null,
+  }]));
+  return { settings: settings || {}, modelInfo };
+}
+
 /** Importable sources and their fields, from GET /api/agent/sources (cached per session). */
 export function loadSources({ refresh = false } = {}) {
   if (refresh) sourcesPromise = null;
@@ -131,7 +165,9 @@ export async function previewProposal(proposal, workspace) {
     const evaluationPrompts = await evaluationPromptsFor(proposal?.operations, workspace);
     const scoreTables = await scoreTablesFor(proposal?.operations, workspace);
     const attachments = await attachmentsFor(proposal?.operations, workspace);
+    const nodeDefaults = await nodeDefaultsFor(proposal?.operations, workspace);
     const plan = planChangeSet(workspace.getCanvasState(), proposal?.operations, {
+      nodeDefaults,
       extractInputFields: workspace.extractInputFields,
       sources,
       contentLocks,
@@ -188,7 +224,9 @@ export async function applyProposal(proposal, workspace, { signal, onStatus, imp
   const evaluationPrompts = await evaluationPromptsFor(operations, workspace);
   const scoreTables = await scoreTablesFor(operations, workspace);
   const attachments = await attachmentsFor(operations, workspace, { store: true, onStatus, importSnapshots });
+  const nodeDefaults = await nodeDefaultsFor(operations, workspace);
   const plan = planChangeSet(workspace.getCanvasState(), operations, {
+    nodeDefaults,
     extractInputFields: workspace.extractInputFields,
     sources,
     imported,
@@ -204,6 +242,17 @@ export async function applyProposal(proposal, workspace, { signal, onStatus, imp
     status: 'applied',
     created: Object.fromEntries(Object.entries(plan.refs).map(([ref, id]) => [ref, { id, type: byId.get(id)?.type }])),
     changes: plan.items.map((item) => item.title),
+    // The settings each added or changed Generate / Evaluate now has, for the Agent to tell the user.
+    nodeSettings: nodeSettingsReport(plan),
     warnings: plan.warnings.length ? plan.warnings : undefined,
   };
+}
+
+function nodeSettingsReport(plan) {
+  const ids = new Set(plan.items.filter((item) => ['run', 'score'].includes(item.type)).flatMap((item) => item.nodeIds || []));
+  const report = plan.state.nodes.filter((n) => ids.has(n.nodeId) && ['run', 'score'].includes(n.type)).map((n) => (n.type === 'run'
+    ? { node: n.nodeId, type: 'run', name: n.runName || '', model: n.runModel || n.runCredentialId || null, settings: parseObject(n.runSettings) }
+    : { node: n.nodeId, type: 'score', name: n.scoreName || '', optimizeModel: n.reviewModel || n.reviewCredentialId || null,
+      method: n.reviewMethod || null, settings: parseObject(n.reviewSettings) }));
+  return report.length ? report : undefined;
 }

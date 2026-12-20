@@ -196,10 +196,9 @@ function modelLines(options) {
   if (!options.credentialsById) return [];
   const models = testedModels([...options.credentialsById.values()]);
   if (!models.length) return ['Models: none tested. The user adds and tests one in Settings → Credentials.'];
-  const defaults = (c) => [c.id === options.defaultRunCredential?.id && 'default Generate',
-    c.id === options.defaultReviewCredential?.id && 'default Optimize'].filter(Boolean);
+  // There are no default models: each Generate and Evaluate has its own (NODE_SETTINGS_DESIGN_CN.md).
   return ['Models (tested in Settings → Credentials; pass the id in brackets as model):',
-    ...models.map((c) => `- ${[c.provider, c.model].filter(Boolean).join(' / ') || c.id} [${c.id}]${defaults(c).length ? ` (${defaults(c).join(', ')})` : ''}`)];
+    ...models.map((c) => `- ${[c.provider, c.model].filter(Boolean).join(' / ') || c.id} [${c.id}]`)];
 }
 
 /**

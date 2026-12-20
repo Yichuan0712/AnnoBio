@@ -14,6 +14,7 @@
 import { BACKEND_API_BASE } from './backendConfig.js';
 import { mountModalDialog } from './modalDialog.js';
 import { paramLabel } from './runParams.js';
+import { REVIEW_FIELDS, RUN_FIELDS, parseObject, readField } from './nodeSettingsDefaults.js';
 
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (char) => ({
@@ -21,54 +22,7 @@ function escapeHtml(str) {
   })[char]);
 }
 
-export const RUN_FIELDS = [
-  { key: 'run_max_tokens', label: 'Max tokens', type: 'int', min: 256, max: 131072 },
-  { key: 'run_max_retries', label: 'Max retries on error', type: 'int', min: 0, max: 5 },
-];
-
-const DSPY = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'];
-/** Optimize settings, as Settings → Optimize listed them; `methods` limits a field to those methods. */
-export const REVIEW_FIELDS = [
-  { key: 'review_max_tokens', label: 'Max tokens', type: 'int', min: 256, max: 131072 },
-  { key: 'review_max_failed_rows', label: 'Max failed inputs per Optimize', type: 'int', min: 1, max: 200, methods: DSPY },
-  { key: 'gepa_max_iterations', label: 'GEPA max iterations', type: 'int', min: 4, max: 200, methods: ['gepa'] },
-  { key: 'miprov2_num_trials', label: 'MIPROv2 trials', type: 'int', min: 4, max: 200, methods: ['miprov2'] },
-  { key: 'bootstrap_fewshot_num_candidates', label: 'BootstrapFewShot candidates', type: 'int', min: 2, max: 100, methods: ['bootstrap_fewshot'] },
-  { key: 'textgrad_num_steps', label: 'TextGrad steps', type: 'int', min: 2, max: 50, methods: ['textgrad'] },
-  { key: 'copro_breadth', label: 'COPRO breadth', type: 'int', min: 2, max: 30, methods: ['copro'] },
-  { key: 'copro_depth', label: 'COPRO depth', type: 'int', min: 1, max: 10, methods: ['copro'] },
-  { key: 'simba_max_steps', label: 'SIMBA steps', type: 'int', min: 2, max: 40, methods: ['simba'] },
-  { key: 'ape_rounds', label: 'APE rounds', type: 'int', min: 1, max: 50, methods: ['ape'] },
-  { key: 'evoprompt_generations', label: 'EvoPrompt generations', type: 'int', min: 1, max: 50, methods: ['evoprompt'] },
-  { key: 'engine_exploration', label: 'Exploration intensity', type: 'choice', choices: ['low', 'medium', 'high'], methods: ['annobio_engine_v2'] },
-  { key: 'optimization_max_trials', label: 'Click-to-Optimize search size', type: 'int', min: 4, max: 200, methods: ['annobio_engine_v2'] },
-  { key: 'engine_few_shot', label: 'Enable few-shot optimization', type: 'bool', methods: ['annobio_engine_v2'] },
-];
-
-// ---------- Values (pure; tested) ----------
-
-export function parseObject(raw) {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ...raw };
-  try {
-    const parsed = JSON.parse(raw || '{}');
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch (_) {
-    return {};
-  }
-}
-
-/** A field's value from its text: {value} (null when blank), or {error}. */
-export function readField(field, raw) {
-  if (field.type === 'bool') return { value: raw === true };
-  const text = String(raw ?? '').trim();
-  if (!text) return { value: null };
-  if (field.type === 'choice') return field.choices.includes(text) ? { value: text } : { error: `Choose one of ${field.choices.join(', ')}.` };
-  const number = Number(text);
-  const integer = field.type === 'int' || field.type === 'integer';
-  if (!Number.isFinite(number) || (integer && !Number.isInteger(number))) return { error: integer ? 'Enter a whole number.' : 'Enter a number.' };
-  if (number < field.min || number > field.max) return { error: `Must be between ${field.min} and ${field.max}.` };
-  return { value: number };
-}
+export { RUN_FIELDS, REVIEW_FIELDS, parseObject, readField };
 
 /** Saved parameters the model does not list. */
 export function unsupportedParams(params, specs) {
