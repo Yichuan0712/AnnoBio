@@ -46,6 +46,25 @@ def check_mode(value: Any) -> str | None:
     return value
 
 
+SYSTEM_PROMPT_MAX_CHARS = 100_000
+
+
+def check_system_prompt(value: Any) -> str | None:
+    """A Generate node's system prompt (runSettings.run_system_prompt): text sent as its own system message
+    before the prompt, exactly as written (no {placeholders} are filled), or None (blank) for none. Where
+    the original code sends a system message, sending the same text as one is closer to it than putting
+    it in the prompt: the role can change what a model answers."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError("run_system_prompt must be text.")
+    if not value.strip():
+        return None
+    if len(value) > SYSTEM_PROMPT_MAX_CHARS:
+        raise ValueError(f"run_system_prompt is longer than {SYSTEM_PROMPT_MAX_CHARS:,} characters.")
+    return value
+
+
 def text_mode_field(schema: dict) -> str | None:
     """The one string property of a JSON Schema (nullable allowed), the field a text-mode reply fills; else None."""
     props = (schema or {}).get("properties") or {}

@@ -209,6 +209,9 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     if settings.get("run_structured_mode"):
         # The Generate node's structured output mode (llm_structured.MODES); absent = automatic.
         extra["structured_mode"] = settings["run_structured_mode"]
+    if settings.get("run_system_prompt"):
+        # The Generate node's system prompt, sent as a system message before each prompt.
+        extra["system_prompt"] = settings["run_system_prompt"]
     row_usage: dict[int, dict] = {}
     usage_lock = threading.Lock()
 

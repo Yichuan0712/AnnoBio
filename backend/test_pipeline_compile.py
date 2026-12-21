@@ -299,6 +299,18 @@ class PipelineCompileTests(unittest.TestCase):
         result = self.compile(state, run_defaults={})
         self.assertEqual(set(result["spec"]["jobs"][0]["config"]["unresolved_settings"]), set(DEFAULTS))
 
+    def test_a_generate_may_send_a_system_prompt_as_written(self):
+        state = simple()
+        self.assertNotIn("run_system_prompt", self.valid(state)["jobs"][0]["config"]["settings"])
+        text = "You are a curator.\n\nKeep {braces} as they are.\n"
+        state["nodes"][2]["runSettings"] = {"run_system_prompt": text}
+        self.assertEqual(self.valid(state)["jobs"][0]["config"]["settings"]["run_system_prompt"], text)
+        for blank in ("", "   "):
+            state["nodes"][2]["runSettings"] = {"run_system_prompt": blank}
+            self.assertNotIn("run_system_prompt", self.valid(state)["jobs"][0]["config"]["settings"])
+        state["nodes"][2]["runSettings"] = {"run_system_prompt": ["not", "text"]}
+        self.error(state, "INVALID_RUN_SETTING")
+
     def test_a_generate_may_choose_its_structured_output_mode(self):
         state = simple()
         self.assertNotIn("run_structured_mode", self.valid(state)["jobs"][0]["config"]["settings"])

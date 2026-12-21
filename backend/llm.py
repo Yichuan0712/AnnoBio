@@ -592,6 +592,7 @@ def _structured_call(
     structured_mode: str | None,
     params: dict | None = None,
     max_retries: int = 3,
+    system_prompt: str | None = None,
 ) -> dict:
     base_kwargs = _make_completion_kwargs(
         provider=provider, model=model, api_key=api_key, base_url=base_url, max_tokens=max_tokens,
@@ -626,9 +627,11 @@ def _structured_call(
     schema = type_to_response_format_param(response_model)["json_schema"]["schema"]
     array_key = "rows" if return_shape == "table" else None
     try:
+        # A Generate node's system prompt goes first, in a system message of its own.
+        system = [{"role": "system", "content": system_prompt}] if system_prompt else []
         result = structured.run(
             send,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[*system, {"role": "user", "content": prompt}],
             schema=schema,
             validate=_response_validator(response_model, schema, array_key),
             start_mode=structured_mode,
@@ -659,6 +662,7 @@ def run_structured(
     return_debug: bool = False,
     structured_mode: str | None = None,
     params: dict | None = None,
+    system_prompt: str | None = None,
 ):
     """
     Call LLM with structured output (Pydantic model).
@@ -671,6 +675,7 @@ def run_structured(
     that only ask for the schema in the prompt (json_object, prompt).
     params: generation parameters (model_params.py) sent with every call; one the provider rejects is
     left out of this model's calls from then on.
+    system_prompt: a Generate node's system prompt, sent as a system message before the prompt (none when blank).
     With return_debug, debug["calls"] lists each completion sent (llm_usage.call_record: model, token
     usage, request without credentials) and debug["usage"] sums them. When the call raises after some
     completions returned, the exception carries those records as `llm_calls`.
@@ -687,6 +692,7 @@ def run_structured(
         return_shape=return_shape,
         structured_mode=structured_mode or structured_modes.get(key),
         params=params,
+        system_prompt=system_prompt,
     )
     mode = result["mode"]
     if result["tried"]:

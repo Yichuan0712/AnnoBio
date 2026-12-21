@@ -264,6 +264,13 @@ def schema_as_text(content, output_schema: dict[str, Any], mode: str) -> dict[st
     return {"messages": messages, "response_format": {"type": "json_object"} if mode == "json_object" else None}
 
 
+def with_system(messages: list[dict[str, Any]], system_prompt: Any) -> list[dict[str, Any]]:
+    """The messages with a Generate node's system prompt first, as a system message of its own (none when blank)."""
+    if not system_prompt:
+        return messages
+    return [{"role": "system", "content": str(system_prompt)}, *messages]
+
+
 def text_output(raw: Any, output_schema: dict[str, Any]) -> dict[str, Any]:
     """A text-mode reply (the Generate node's structured mode "text"): the reply is the one text output field."""
     fields = list(output_schema.get("fields") or [])
@@ -584,7 +591,7 @@ from typing import Any
 
 from litellm import completion
 
-from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text, text_output
+from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text, text_output, with_system
 
 
 def _resolve_model_name(provider: str, model: str) -> str:
@@ -649,6 +656,8 @@ class LiteLLMEngine(BaseEngine):
         base_url = os.getenv("ANNOBIO_BASE_URL") or str(model_config.get("base_url") or "").strip()
         if base_url:
             kwargs["api_base"] = base_url
+        # The Generate node's system prompt, when it set one, goes first as a system message.
+        kwargs["messages"] = with_system(kwargs["messages"], model_config.get("system_prompt"))
         try:
             response = completion(**kwargs)
         except Exception as exc:
@@ -661,6 +670,7 @@ class LiteLLMEngine(BaseEngine):
                 kwargs["messages"] = [{"role": "user", "content": content + fallback}]
             else:
                 kwargs["messages"] = [{"role": "user", "content": [*content, {"type": "text", "text": fallback}]}]
+            kwargs["messages"] = with_system(kwargs["messages"], model_config.get("system_prompt"))
             response = completion(**kwargs)
         message = response.choices[0].message
         if model_config.get("structured_mode") == "text":
@@ -681,7 +691,7 @@ from typing import Any
 
 import httpx
 
-from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text, text_output
+from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text, text_output, with_system
 
 
 class OpenRouterEngine(BaseEngine):
@@ -723,6 +733,8 @@ class OpenRouterEngine(BaseEngine):
             payload.pop("response_format")  # the prompt alone; the reply is the one text field
         # The Generate node's generation parameters (temperature, seed, ...), when it set any.
         payload.update(model_config.get("params") or {})
+        # The Generate node's system prompt, when it set one, goes first as a system message.
+        payload["messages"] = with_system(payload["messages"], model_config.get("system_prompt"))
         response = self._post(f"{base_url}/chat/completions", headers, payload)
         if response.status_code == 400 and any(
             token in response.text.lower() for token in ("response_format", "json_schema", "structured output", "not supported")
@@ -733,6 +745,7 @@ class OpenRouterEngine(BaseEngine):
                 payload["messages"] = [{"role": "user", "content": content + fallback}]
             else:
                 payload["messages"] = [{"role": "user", "content": [*content, {"type": "text", "text": fallback}]}]
+            payload["messages"] = with_system(payload["messages"], model_config.get("system_prompt"))
             response = self._post(f"{base_url}/chat/completions", headers, payload)
         response.raise_for_status()
         raw = response.json()["choices"][0]["message"].get("content", "")

@@ -53,6 +53,18 @@ class RuntimeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             main._validate_settings_overrides({"run_structured_mode": "strict"}, main.RUN_SETTINGS_OVERRIDE_KEYS)
 
+    def test_a_run_reads_the_nodes_system_prompt_as_written(self):
+        self.assertIsNone(node_settings.run_settings_for(LEGACY, "cred", {})["run_system_prompt"])
+        text = "  You are a curator.\n\n{not a placeholder}\n"
+        self.assertEqual(node_settings.run_settings_for(LEGACY, "cred", {"run_system_prompt": text})["run_system_prompt"], text)
+        self.assertEqual(main._validate_settings_overrides({"run_system_prompt": text}, main.RUN_SETTINGS_OVERRIDE_KEYS),
+                         {"run_system_prompt": text})
+        for blank in ("", "  \n"):
+            self.assertEqual(main._validate_settings_overrides({"run_system_prompt": blank}, main.RUN_SETTINGS_OVERRIDE_KEYS), {})
+        with self.assertRaises(ValueError):
+            main._validate_settings_overrides({"run_system_prompt": 3}, main.RUN_SETTINGS_OVERRIDE_KEYS)
+        self.assertEqual(node_settings.effective_run_summary({}, "cred", {"run_system_prompt": "S"})["run_system_prompt"], "S")
+
     def test_optimize_reads_only_the_optimize_node(self):
         out = node_settings.review_settings_for(LEGACY, {"gepa_max_iterations": 5})
         self.assertEqual((out["review_max_tokens"], out["gepa_max_iterations"]), (32768, 5))

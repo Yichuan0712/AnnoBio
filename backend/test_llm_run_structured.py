@@ -127,6 +127,41 @@ class RunStructuredTest(unittest.TestCase):
         self.assertNotIn("response_format", calls[0])
         self.assertIsNone(self.memory.get(llm.structured_mode_key("openai", "gpt-4o-mini", "")))
 
+    def test_a_system_prompt_is_sent_as_its_own_system_message_first(self):
+        system = {"role": "system", "content": "You are a curator.\n\nAnswer with $ or ~."}
+        model = build_output_model([{"key": "reply", "type": "str"}])
+        (out, _), calls = self.call([reply("$")], structured_mode="text", response_model=model, return_shape="single",
+                                    system_prompt=system["content"])
+        self.assertEqual(out, {"reply": "$"})
+        self.assertEqual(calls[0]["messages"], [system, {"role": "user", "content": "List."}])
+        # every mode keeps it first, the correction turn included; blank sends none
+        answers = [reply('{"Name": "H", "score": 1}'), reply('{"name": "H", "score": 1}')]
+        _, calls = self.call(answers, response_model=ROW_MODEL, return_shape="single", system_prompt=system["content"])
+        self.assertEqual([c["messages"][0] for c in calls], [system, system])
+        self.assertEqual(calls[1]["messages"][-1]["role"], "user")
+        _, calls = self.call([reply('{"rows": []}')], structured_mode="prompt", system_prompt=system["content"])
+        self.assertEqual(calls[0]["messages"][0], system)
+        self.assertTrue(calls[0]["messages"][1]["content"].startswith("List."))
+        _, calls = self.call([reply('{"rows": []}')], system_prompt=None)
+        self.assertEqual([m["role"] for m in calls[0]["messages"]], ["user"])
+
+    def test_a_job_passes_the_nodes_system_prompt(self):
+        import threading
+        from pipeline_runtime_adapters import execute_llm_job
+        seen = []
+
+        def invoke(**kwargs):
+            seen.append(kwargs)
+            return {"answer": "x"}, True, {}
+
+        for settings, expected in (({}, None), ({"run_system_prompt": "Be brief."}, "Be brief.")):
+            job = {"config": {"prompt": "Read {text}", "input_mapping": {"text": "text"},
+                              "output_schema": {"return_shape": "single", "fields": [{"key": "answer", "type": "str"}]},
+                              "settings": settings}}
+            execute_llm_job(job, {"headers": ["text"], "rows": [["a"]]},
+                            {"provider": "openai", "model": "m", "api_key": "k"}, None, threading.Event(), invoke=invoke)
+            self.assertEqual(seen[-1].get("system_prompt"), expected)
+
     def test_a_text_mode_job_sends_its_prompt_as_written(self):
         import threading
         from pipeline_runtime_adapters import execute_llm_job

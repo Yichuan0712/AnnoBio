@@ -1,7 +1,7 @@
 """Settings that live on nodes (NODE_SETTINGS_DESIGN_CN.md).
 
 A Generate node holds its model (runCredentialId, plus runModel: the model name, for mapping the credential
-on another computer) and runSettings {run_max_tokens, run_max_retries, run_params, run_structured_mode}. An Optimize node
+on another computer) and runSettings {run_max_tokens, run_max_retries, run_params, run_structured_mode, run_system_prompt}. An Optimize node
 (promptReview) holds reviewCredentialId (+ reviewModel), reviewMethodId and reviewSettings (REVIEW_NODE_KEYS),
 sent as the review request's credential_id, review_method and settings_overrides. An Evaluate (Score) node
 holds no Optimize settings (values an older project saved there are left as they are, unused).
@@ -62,6 +62,8 @@ def run_settings_for(settings: dict, credential_id, overrides: dict | None) -> d
     out["run_params"] = dict(node.get("run_params") or {})
     # The node's structured output mode (llm_structured.MODES), or None: automatic.
     out["run_structured_mode"] = node.get("run_structured_mode") or None
+    # The node's system prompt, sent as a system message before its prompt, or None.
+    out["run_system_prompt"] = node.get("run_system_prompt") or None
     return out
 
 
@@ -85,6 +87,7 @@ def effective_run_summary(credential: dict | None, credential_id: str, run_setti
         "run_concurrency": run_settings.get("run_concurrency"),
         "run_params": dict(run_settings.get("run_params") or {}),
         "run_structured_mode": run_settings.get("run_structured_mode") or None,
+        "run_system_prompt": run_settings.get("run_system_prompt") or None,
     }
 
 

@@ -42,6 +42,14 @@ export const RUN_FIELDS = [
       text: 'The prompt is sent exactly as written, with nothing added, and the whole reply becomes the output. For a method whose prompt sets its own reply format, read by a later Process. Only for a Prompt with one row and one text field.',
     },
   },
+  // Text sent as a system message of its own before the prompt (backend llm_structured.check_system_prompt), as
+  // written: {placeholders} are not filled. Blank sends none. The role can change what a model answers, so a
+  // method whose code sends a system message is matched by sending the same text here.
+  {
+    key: 'run_system_prompt', label: 'System prompt', type: 'textarea', full: true, rows: 4, maxLength: 100000,
+    placeholder: 'None: only the prompt is sent',
+    help: 'Sent as a separate system message before the prompt, exactly as written ({placeholders} are not filled). Use it when the method you are matching sends a system message: the same words in the prompt can get different answers.',
+  },
 ];
 
 const DSPY = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'];
@@ -76,6 +84,11 @@ export function parseObject(raw) {
 /** A field's value from its text (or a value): {value} (null when blank), or {error}. */
 export function readField(field, raw) {
   if (field.type === 'bool') return typeof raw === 'boolean' ? { value: raw } : { error: 'Must be true or false.' };
+  if (field.type === 'textarea') {  // kept exactly as written; blank (or only spaces) is not set
+    const written = String(raw ?? '');
+    if (!written.trim()) return { value: null };
+    return field.maxLength && written.length > field.maxLength ? { error: `At most ${field.maxLength.toLocaleString('en-US')} characters.` } : { value: written };
+  }
   const text = String(raw ?? '').trim();
   if (!text) return { value: null };
   if (field.type === 'choice') return field.choices.includes(text) ? { value: text } : { error: `Choose one of ${field.choices.join(', ')}.` };

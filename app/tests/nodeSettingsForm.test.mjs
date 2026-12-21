@@ -35,6 +35,17 @@ test('each Structured output choice has a readable label and a line saying what 
   assert.match(choiceHelp(mode, 'text'), /one row and one text field/);
 });
 
+test('a Generate may send a system prompt, kept exactly as written; blank sends none', () => {
+  const field = RUN_FIELDS.find((f) => f.key === 'run_system_prompt');
+  const written = '  You are a curator.\n\nKeep {braces}.\n';
+  assert.deepEqual(readField(field, written), { value: written });
+  assert.deepEqual(readField(field, ''), { value: null });
+  assert.deepEqual(readField(field, ' \n '), { value: null });
+  assert.ok(readField(field, 'x'.repeat(field.maxLength + 1)).error);
+  assert.match(foldedRunSummary('gpt-4o', { run_system_prompt: 'S' }), /System prompt/);
+  assert.doesNotMatch(foldedRunSummary('gpt-4o', {}), /System prompt/);
+});
+
 test('parameters the model does not list are flagged', () => {
   assert.deepEqual(unsupportedParams({ temperature: 0, seed: 42 }, [{ name: 'temperature' }]), ['seed']);
   assert.deepEqual(unsupportedParams({}, []), []);

@@ -4,7 +4,7 @@
  * Optimize window (editable until that Optimize starts). Runs read only these values; the values in
  * Settings → Generate / Optimize only prefill new nodes.
  *
- * Generate: model (runCredentialId + runModel), runSettings {run_max_tokens, run_max_retries, run_structured_mode, run_params}.
+ * Generate: model (runCredentialId + runModel), runSettings {run_max_tokens, run_max_retries, run_structured_mode, run_system_prompt, run_params}.
  *   The parameters listed are those the model takes (GET /api/credentials/{id}/run-params, as Settings did);
  *   an empty one is not sent. A new node is prefilled by POST /api/node-settings/prefill (temperature 0 and
  *   seed 42 when the model takes them; Max tokens lowered to the model's output limit, with a note).
@@ -49,6 +49,7 @@ export function foldedRunSummary(modelName, runSettings) {
     const mode = RUN_FIELDS.find((f) => f.key === 'run_structured_mode');
     parts.push(`Structured output: ${(mode?.choiceLabels?.[settings.run_structured_mode] || settings.run_structured_mode).split(':')[0]}`);
   }
+  if (settings.run_system_prompt) parts.push('System prompt');
   Object.entries(settings.run_params || {}).forEach(([name, value]) => parts.push(`${name} ${value}`));
   return parts.join(' · ');
 }
@@ -96,6 +97,11 @@ export async function prefillNodeSettings(type, credentialId, settings) {
 function fieldControl(field, value, id) {
   if (field.type === 'bool') {
     return `<label class="dataset-meta-label node-settings-check"><input type="checkbox" id="${id}" data-field="${field.key}"${value === true ? ' checked' : ''} /> ${escapeHtml(field.label)}</label>`;
+  }
+  if (field.type === 'textarea') {
+    return `<label class="dataset-meta-label" for="${id}">${escapeHtml(field.label)}</label>
+      <textarea id="${id}" class="dataset-meta-input node-settings-textarea" data-field="${field.key}" rows="${field.rows || 3}"
+        placeholder="${escapeHtml(field.placeholder || '')}" spellcheck="false">${escapeHtml(value ?? '')}</textarea>${field.help ? `<p class="node-settings-choice-help">${escapeHtml(field.help)}</p>` : ''}`;
   }
   const control = field.type === 'choice'
     ? `<select id="${id}" class="dataset-meta-input" data-field="${field.key}">
@@ -269,7 +275,7 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, meth
 
   function setDisabled(flag) {
     disabled = flag;
-    container.querySelectorAll('input, select, button').forEach((el) => {
+    container.querySelectorAll('input, select, textarea, button').forEach((el) => {
       if (el.classList.contains('node-settings-fold')) return;  // folding stays possible while it runs
       if (el.classList.contains('node-settings-model') && modelLocked) { el.disabled = true; return; }
       el.disabled = flag;

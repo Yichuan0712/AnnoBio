@@ -287,6 +287,12 @@ else:
             sent = litellm.completion.call_args.kwargs
             self.assertNotIn("response_format", sent)
             self.assertEqual(sent["messages"], [{"role": "user", "content": "Read this."}])
+            # a system prompt goes first, as its own system message
+            with patch.dict(os.environ, {}, clear=True):
+                engine.LiteLLMEngine().complete(content="Read this.", output_schema=schema,
+                                                model_config={**config, "system_prompt": "You are a curator."})
+            self.assertEqual(litellm.completion.call_args.kwargs["messages"],
+                             [{"role": "system", "content": "You are a curator."}, {"role": "user", "content": "Read this."}])
             litellm.completion.return_value = SimpleNamespace(choices=[
                 SimpleNamespace(message=SimpleNamespace(content='```json\n{"answer": "ok"}\n```'))])
             for mode, expected_format in ((None, "json_schema"), ("json_schema", "json_schema"),

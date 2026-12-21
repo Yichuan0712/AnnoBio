@@ -137,6 +137,9 @@ def export_compiled_pipeline(*, spec, name, models=None, author_name="", generat
             if cfg["settings"].get("run_structured_mode"):
                 # How the Generate node asks for structured output (json_schema, tool, json_object, prompt).
                 model["structured_mode"] = cfg["settings"]["run_structured_mode"]
+            if cfg["settings"].get("run_system_prompt"):
+                # The Generate node's system prompt, sent as a system message before each prompt.
+                model["system_prompt"] = cfg["settings"]["run_system_prompt"]
             title, prompt_config, module_source = render._prompt_module(title, cfg, model, metadata)
             module = f"prompt_{number:02d}_{render._identifier(title, 'prompt')}"
             step = {"type": "prompt", "id": source[jid]["node_ids"][0], "run_id": source[jid]["node_ids"][1],

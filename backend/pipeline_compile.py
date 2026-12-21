@@ -16,12 +16,12 @@ import re
 from typing import Any
 
 if __package__:
-    from .llm_structured import check_mode as check_structured_mode
+    from .llm_structured import check_mode as check_structured_mode, check_system_prompt
     from .model_params import validate_run_params
     from .process_outputs import detect_process_outputs
     from .run_output_schema import ENUM_TYPES, check_allowed_values, check_min_items
 else:
-    from llm_structured import check_mode as check_structured_mode
+    from llm_structured import check_mode as check_structured_mode, check_system_prompt
     from model_params import validate_run_params
     from process_outputs import detect_process_outputs
     from run_output_schema import ENUM_TYPES, check_allowed_values, check_min_items
@@ -29,7 +29,8 @@ else:
 
 RUN_SETTINGS = {"run_max_tokens": (256, 131072), "run_max_retries": (0, 5), "run_concurrency": (1, 10)}
 # runSettings may also hold "run_params" (model_params.py), the node's own generation parameters, and
-# "run_structured_mode" (llm_structured.MODES), how it asks for structured output.
+# "run_structured_mode" (llm_structured.MODES), how it asks for structured output, and "run_system_prompt",
+# text sent as a system message before the prompt, as written.
 CELL_TYPES = {"text", "image", "pdf"}
 OUTPUT_TYPES = {"str", "float", "list_str", "list_float"}
 PLACEHOLDER = re.compile(r"(?<!\{)\{([^{}]+)\}(?!\})")
@@ -438,6 +439,15 @@ class _Compiler:
                                 "Text output needs a One-row Prompt with exactly one text output field.")
                 elif settings["run_structured_mode"] == "text":
                     text = written  # text mode sends the prompt as written (it may end in blank lines)
+        # A system prompt sent before the prompt in a system message of its own, as written.
+        if overrides.get("run_system_prompt") not in (None, ""):
+            try:
+                system_prompt = check_system_prompt(overrides["run_system_prompt"])
+            except ValueError as exc:
+                self.report("INVALID_RUN_SETTING", rid, "runSettings.run_system_prompt", str(exc))
+            else:
+                if system_prompt:
+                    settings["run_system_prompt"] = system_prompt
         mapping = self.obj(run.get("runInputToColumn"), rid, "runInputToColumn")
         self.jobs[jid] = {"id": jid, "type": "llm", "inputs": {"data": aid}, "outputs": {}, "depends_on": [],
                           # input_types is filled from the mapped columns in validate_llm_inputs.

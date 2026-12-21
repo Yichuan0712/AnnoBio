@@ -102,6 +102,14 @@ class CompiledExportTests(unittest.TestCase):
         self.assertEqual([s["model"].get("structured_mode") for s in steps], ["prompt"])
         self.assertIn("'structured_mode': 'prompt'", files[steps[0]["source"]])
 
+    def test_the_generates_system_prompt_is_exported_with_its_model(self):
+        state = simple()
+        state["nodes"][2]["runSettings"] = {"run_system_prompt": "You are a curator."}
+        files = self.files(self.build(state)[1])
+        manifest = json.loads(files["pipeline.json"])
+        steps = [s for s in manifest.get("route", manifest.get("graph", {}).get("steps", [])) if s["type"] == "prompt"]
+        self.assertEqual([s["model"].get("system_prompt") for s in steps], ["You are a curator."])
+
     def test_multi_input_export_accepts_named_workbooks(self):
         state = {"nodes": [dataset("raw", ["text"]), dataset("lookup", ["suffix"]),
                            process("join",
