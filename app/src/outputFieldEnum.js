@@ -6,13 +6,25 @@
  */
 
 export const ENUM_FIELD_TYPES = ['str', 'list_str'];
+/** List fields may also require at least N items (`minItems`; the request's min_items, JSON Schema minItems). */
+export const LIST_FIELD_TYPES = ['list_str', 'list_float'];
 
-/** The field's allowed values to keep on a normalized field: {} when it has none or its type takes none. */
+/** The field's least number of items: a whole number above 0 on a list field, else 0 (no limit). */
+export function fieldMinItems(field) {
+  if (!LIST_FIELD_TYPES.includes(field?.type || 'str')) return 0;
+  const value = field?.minItems ?? field?.min_items;
+  return Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+/** The field's allowed values (and least number of list items) to keep on a normalized field: {} when it has none
+ *  or its type takes none. */
 export function fieldAllowedValues(field) {
-  if (!ENUM_FIELD_TYPES.includes(field?.type || 'str')) return {};
+  const least = fieldMinItems(field);
+  const minItems = least ? { minItems: least } : {};
+  if (!ENUM_FIELD_TYPES.includes(field?.type || 'str')) return minItems;
   const source = String(field?.enumFromInput ?? field?.enum_from_input ?? '').trim();
-  if (Array.isArray(field?.enum) && field.enum.length) return { enum: field.enum.map(String) };
-  return source ? { enumFromInput: source } : {};
+  if (Array.isArray(field?.enum) && field.enum.length) return { enum: field.enum.map(String), ...minItems };
+  return source ? { enumFromInput: source, ...minItems } : minItems;
 }
 
 /** The values typed in the editor: one per line (a single line may also be separated by ";" or ","). */

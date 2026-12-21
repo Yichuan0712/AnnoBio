@@ -19,6 +19,9 @@ from pydantic import BaseModel, Field, WithJsonSchema, create_model
 # A field holds either "enum" (a fixed list) or "enum_from_input" (a Prompt input or input column
 # whose cell gives the list for each row).
 ENUM_TYPES = ("str", "list_str")
+# List fields may also require a least number of items ("min_items", JSON Schema minItems), e.g. at least one
+# value chosen from a per-row list.
+LIST_TYPES = ("list_str", "list_float")
 
 
 def field_enum(field: dict) -> list[str] | None:
@@ -31,6 +34,30 @@ def field_enum_source(field: dict) -> str | None:
     """The input that gives the field's allowed values per row, or None."""
     source = field.get("enum_from_input", field.get("enumFromInput"))
     return source.strip() if isinstance(source, str) and source.strip() else None
+
+
+def field_min_items(field: dict) -> int | None:
+    """The least number of items a list field's reply must hold, or None (no limit)."""
+    value = field.get("min_items", field.get("minItems"))
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 and number == value else None
+
+
+def check_min_items(field: dict) -> None:
+    """Raise ValueError when min_items is set but malformed or on a field that is not a list."""
+    value = field.get("min_items", field.get("minItems"))
+    if value is None:
+        return
+    key = str(field.get("key") or "field")
+    if (field.get("type") or "str") not in LIST_TYPES:
+        raise ValueError(f"min_items is only for list fields (list_str, list_float); {key} is {field.get('type') or 'str'}.")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"min_items of {key} must be a whole number of at least 0.")
 
 
 def check_allowed_values(values: Any, what: str = "enum") -> list[str]:
@@ -77,6 +104,7 @@ def check_output_enums(fields: list[dict]) -> None:
     """Raise ValueError for allowed values that are malformed or on a field type that cannot take them."""
     for field in fields or []:
         key = str(field.get("key") or "field")
+        check_min_items(field)
         has_enum = field.get("enum") is not None
         source = field.get("enum_from_input", field.get("enumFromInput"))
         if not has_enum and source is None:
@@ -125,7 +153,7 @@ def sanitize_field_name(key: str) -> str:
 
 
 def build_output_model(fields: list[dict], allowed: dict[str, list[str]] | None = None) -> type[BaseModel]:
-    """Build a Pydantic model from app output_schema.fields (key, type, description, allow_none, enum).
+    """Build a Pydantic model from app output_schema.fields (key, type, description, allow_none, enum, min_items).
 
     A str / list_str field with allowed values (its "enum", or allowed[key] for this row when the field
     takes them from an input) only validates those values, and its JSON Schema carries them as "enum"."""
@@ -153,11 +181,14 @@ def build_output_model(fields: list[dict], allowed: dict[str, list[str]] | None 
         values = (allowed or {}).get(key) or field_enum(f)
         if values and raw_type in ENUM_TYPES:
             typ = _enum_type(values) if raw_type == "str" else list[_enum_type(values)]
+        # A list field with min_items: validated, and sent as JSON Schema "minItems".
+        least = field_min_items(f) if raw_type in LIST_TYPES else None
+        limits = {"min_length": least} if least else {}
         if allow_none:
             typ = Optional[typ]
-            field_defs[name] = (typ, Field(default=None, description=desc or key))
+            field_defs[name] = (typ, Field(default=None, description=desc or key, **limits))
         else:
-            field_defs[name] = (typ, Field(..., description=desc or key))
+            field_defs[name] = (typ, Field(..., description=desc or key, **limits))
     return create_model("StructuredOutput", **field_defs)
 
 

@@ -1,6 +1,6 @@
 import { mountModalDialog as mountPromptDialog } from './modalDialog.js';
 import { iconPlus, iconTrash, iconX } from './icons.js';
-import { ENUM_FIELD_TYPES, allowedValuesError, allowedValuesLabel, allowedValuesTitle, fieldAllowedValues, parseAllowedValuesText } from './outputFieldEnum.js';
+import { ENUM_FIELD_TYPES, LIST_FIELD_TYPES, allowedValuesError, allowedValuesLabel, allowedValuesTitle, fieldAllowedValues, fieldMinItems, parseAllowedValuesText } from './outputFieldEnum.js';
 
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (char) => ({
@@ -231,6 +231,9 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
           <div class="dataset-meta-field">
             <label class="dataset-meta-label"><input type="checkbox" id="field-editor-allow-none" ${field.allowNone ? 'checked' : ''} aria-label="Allow None" /> Allow None</label>
           </div>
+          <div class="dataset-meta-field field-editor-min-items-wrap"${LIST_FIELD_TYPES.includes(type) ? '' : ' hidden'}>
+            <label class="dataset-meta-label"><input type="checkbox" id="field-editor-min-items" ${fieldMinItems(field) ? 'checked' : ''} aria-label="At least one item" /> At least one item</label>
+          </div>
           <div class="dataset-meta-field field-editor-enum-wrap"${ENUM_FIELD_TYPES.includes(type) ? '' : ' hidden'}>
             <label class="dataset-meta-label" for="field-editor-enum-mode">Allowed values</label>
             <select id="field-editor-enum-mode" class="dataset-meta-input" aria-label="Allowed values">
@@ -283,10 +286,13 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
   const enumValuesInput = editorOverlay.querySelector('#field-editor-enum-values');
   const enumSourceInput = editorOverlay.querySelector('#field-editor-enum-source');
   const enumFixedNote = editorOverlay.querySelector('.field-editor-enum-fixed .field-editor-enum-note');
+  const minItemsWrap = editorOverlay.querySelector('.field-editor-min-items-wrap');
+  const minItemsInput = editorOverlay.querySelector('#field-editor-min-items');
 
   /** Shows only the controls of the chosen kind, and the list's count or what is wrong with it. */
   function syncEnumControls() {
     enumWrap.hidden = !ENUM_FIELD_TYPES.includes(getCurrentType());
+    minItemsWrap.hidden = !LIST_FIELD_TYPES.includes(getCurrentType());
     const mode = enumModeSelect.value;
     editorOverlay.querySelector('.field-editor-enum-fixed').hidden = mode !== 'fixed';
     editorOverlay.querySelector('.field-editor-enum-input').hidden = mode !== 'input';
@@ -465,7 +471,9 @@ export function openPromptFieldEditor({ fields, fieldIndex = null, outputTypes =
     const isList = typeVal === 'list_str' || typeVal === 'list_float';
     const examples = isList ? readListExamplesFromDOM() : readScalarExamplesFromDOM();
     const { error: _error, ...allowed } = readAllowedValues();
-    return { key, type: typeVal, description, examples, allowNone, ...allowed };
+    // A field whose least number of items is above one (set elsewhere) keeps it while the box stays checked.
+    const least = isList && minItemsInput?.checked ? Math.max(1, fieldMinItems(field)) : 0;
+    return { key, type: typeVal, description, examples, allowNone, ...allowed, ...(least ? { minItems: least } : {}) };
   }
 
   function save() {

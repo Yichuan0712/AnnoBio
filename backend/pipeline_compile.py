@@ -18,11 +18,11 @@ from typing import Any
 if __package__:
     from .model_params import validate_run_params
     from .process_outputs import detect_process_outputs
-    from .run_output_schema import ENUM_TYPES, check_allowed_values
+    from .run_output_schema import ENUM_TYPES, check_allowed_values, check_min_items
 else:
     from model_params import validate_run_params
     from process_outputs import detect_process_outputs
-    from run_output_schema import ENUM_TYPES, check_allowed_values
+    from run_output_schema import ENUM_TYPES, check_allowed_values, check_min_items
 
 
 RUN_SETTINGS = {"run_max_tokens": (256, 131072), "run_max_retries": (0, 5), "run_concurrency": (1, 10)}
@@ -387,6 +387,14 @@ class _Compiler:
                     self.report("INVALID_OUTPUT_ENUM", pid, "outputFormat.fields", f"enum_from_input of {key} must name a Prompt input or an input column.")
                 else:
                     item["enum_from_input"] = source.strip()
+            # Least number of list items (optional; added only when set, like the allowed values).
+            least = field.get("min_items", field.get("minItems"))
+            if least is not None:
+                try:
+                    check_min_items({"key": key, "type": typ, "min_items": least})
+                    item["min_items"] = least
+                except ValueError as exc:
+                    self.report("INVALID_OUTPUT_MIN_ITEMS", pid, "outputFormat.fields", str(exc))
             normalized.append(item)
         if not normalized:
             self.report("EMPTY_OUTPUT_SCHEMA", pid, "outputFormat.fields", "Prompt requires at least one output field.")

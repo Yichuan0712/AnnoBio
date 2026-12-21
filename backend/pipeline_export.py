@@ -209,6 +209,8 @@ def build_json_schema(output_schema: dict[str, Any]) -> dict[str, Any]:
             schema["enum"] = list(allowed)
         elif allowed and field.get("type") == "list_str":
             schema["items"] = {"type": "string", "enum": list(allowed)}
+        if field.get("min_items") and field.get("type") in ("list_str", "list_float"):
+            schema["minItems"] = int(field["min_items"])
         if field.get("description"):
             schema["description"] = str(field["description"])
         if field.get("allow_none"):
@@ -315,6 +317,10 @@ def parse_structured_content(
             )
             if not valid:
                 raise TypeError(f'Output field "{key}" in row {row_index} does not match type {field_type}.')
+            least = field.get("min_items")
+            if least and isinstance(field_value, list) and len(field_value) < int(least):
+                raise ValueError(f'Output field "{key}" in row {row_index} has {len(field_value)} item(s); '
+                                 f'at least {int(least)} required.')
             allowed = field.get("enum")
             if allowed:
                 outside = [item for item in (field_value if isinstance(field_value, list) else [field_value])

@@ -47,9 +47,11 @@ export function compileInput(template, values) {
  */
 export function outputFieldLimits(field) {
   const source = String(field?.enum_from_input ?? field?.enumFromInput ?? '').trim();
+  const least = field?.min_items ?? field?.minItems;
   return {
     ...(Array.isArray(field?.enum) && field.enum.length ? { enum: field.enum.slice() } : {}),
     ...(source ? { enum_from_input: source } : {}),
+    ...(Number.isInteger(least) && least > 0 && ['list_str', 'list_float'].includes(field?.type) ? { min_items: least } : {}),
   };
 }
 
