@@ -311,6 +311,14 @@ class PipelineCompileTests(unittest.TestCase):
         # text: the reply itself is the one output field, so only a One-row Prompt with one text field
         state["nodes"][2]["runSettings"] = {"run_structured_mode": "text"}
         self.assertEqual(self.valid(state)["jobs"][0]["config"]["settings"]["run_structured_mode"], "text")
+        # text mode keeps the prompt as written; other modes trim its ends
+        written = state["nodes"][1]["text"]
+        state["nodes"][1]["text"] = written + "\n\n===\n\n"
+        self.assertEqual(self.valid(state)["jobs"][0]["config"]["prompt"], written + "\n\n===\n\n")
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": "prompt"}
+        self.assertEqual(self.valid(state)["jobs"][0]["config"]["prompt"], (written + "\n\n===").strip())
+        state["nodes"][1]["text"] = written
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": "text"}
         state["nodes"][1]["outputFormat"] = {"returnShape": "single", "fields": [{"key": "a", "type": "str"}, {"key": "b", "type": "str"}]}
         self.error(state, "INVALID_RUN_SETTING")
         state["nodes"][1]["outputFormat"] = {"returnShape": "single", "fields": [{"key": "a", "type": "float"}]}

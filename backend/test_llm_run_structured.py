@@ -127,6 +127,24 @@ class RunStructuredTest(unittest.TestCase):
         self.assertNotIn("response_format", calls[0])
         self.assertIsNone(self.memory.get(llm.structured_mode_key("openai", "gpt-4o-mini", "")))
 
+    def test_a_text_mode_job_sends_its_prompt_as_written(self):
+        import threading
+        from pipeline_runtime_adapters import execute_llm_job
+        seen = []
+
+        def invoke(**kwargs):
+            seen.append(kwargs["prompt"])
+            return {"answer": "x"}, True, {}
+
+        for mode, expected in ((None, "Read a\n\n==="), ("text", "Read a\n\n===\n\n")):
+            settings = {"run_structured_mode": mode} if mode else {}
+            job = {"config": {"prompt": "Read {text}\n\n===\n\n", "input_mapping": {"text": "text"},
+                              "output_schema": {"return_shape": "single", "fields": [{"key": "answer", "type": "str"}]},
+                              "settings": settings}}
+            execute_llm_job(job, {"headers": ["text"], "rows": [["a"]]},
+                            {"provider": "openai", "model": "m", "api_key": "k"}, None, threading.Event(), invoke=invoke)
+            self.assertEqual(seen[-1], expected)
+
     def test_a_chosen_mode_the_provider_rejects_moves_down_and_is_remembered(self):
         _, calls = self.call([rejected(), reply('{"rows": []}')], structured_mode="tool",
                              provider="deepseek", model="deepseek-chat")

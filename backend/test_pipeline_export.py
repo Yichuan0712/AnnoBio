@@ -414,6 +414,12 @@ else:
                     result = execute(pd.DataFrame([{"text": "hello"}]), **args)
                     self.assertEqual(result.iloc[0]["Output: answer"], "ok")
                     self.assertEqual(engine.complete.call_args.kwargs["content"], "Answer hello")
+                    # text mode sends the prompt as written; other modes trim its ends
+                    execute(pd.DataFrame([{"text": "hello"}]), **{**args, "prompt": "Answer {text}\n\n===\n\n"})
+                    self.assertEqual(engine.complete.call_args.kwargs["content"], "Answer hello\n\n===")
+                    execute(pd.DataFrame([{"text": "hello"}]), **{**args, "prompt": "Answer {text}\n\n===\n\n",
+                                                                  "model_config": {"structured_mode": "text"}})
+                    self.assertEqual(engine.complete.call_args.kwargs["content"], "Answer hello\n\n===\n\n")
                     engine.reset_mock()
                     for bad_frame in (
                         pd.DataFrame([{"other": "hello"}]),

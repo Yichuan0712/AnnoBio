@@ -498,7 +498,10 @@ def run_prompt_step(
     concurrency: int,
 ) -> pd.DataFrame:
     """Execute a Prompt concurrently while preserving deterministic input/output row order."""
-    template = str(prompt or "").strip()
+    template = str(prompt or "")
+    # Text mode sends the prompt as written (a method's own prompt may end in blank lines); else its ends are trimmed.
+    if model_config.get("structured_mode") != "text":
+        template = template.strip()
     records = frame.where(pd.notna(frame), None).to_dict(orient="records")
     fields = list(output_schema.get("fields") or [])
     columns = ["Input: #", *[f"Input: {str(column).strip()}" for column in frame.columns], "Output: #"]

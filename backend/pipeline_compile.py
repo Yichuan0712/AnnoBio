@@ -338,7 +338,7 @@ class _Compiler:
         if not isinstance(text, str):
             self.report("INVALID_PROMPT_TEXT", pid, "text", "Prompt text must be a string.")
             text = ""
-        text = text.strip()
+        written, text = text, text.strip()
         if not text:
             self.report("EMPTY_PROMPT", pid, "text", "Prompt must have text.")
         placeholders = list(dict.fromkeys(PLACEHOLDER.findall(text)))
@@ -436,6 +436,8 @@ class _Compiler:
                     del settings["run_structured_mode"]
                     self.report("INVALID_RUN_SETTING", rid, "runSettings.run_structured_mode",
                                 "Text output needs a One-row Prompt with exactly one text output field.")
+                elif settings["run_structured_mode"] == "text":
+                    text = written  # text mode sends the prompt as written (it may end in blank lines)
         mapping = self.obj(run.get("runInputToColumn"), rid, "runInputToColumn")
         self.jobs[jid] = {"id": jid, "type": "llm", "inputs": {"data": aid}, "outputs": {}, "depends_on": [],
                           # input_types is filled from the mapped columns in validate_llm_inputs.

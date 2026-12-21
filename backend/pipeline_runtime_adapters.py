@@ -160,7 +160,10 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     response_model = model_for()
     per_row_enum = any(field_enum_source(field) for field in fields)
 
-    template = str(config.get("prompt") or "").strip()
+    template = str(config.get("prompt") or "")
+    # Text mode sends the prompt as written (a method's own prompt may end in blank lines); else its ends are trimmed.
+    if (config.get("settings") or {}).get("run_structured_mode") != "text":
+        template = template.strip()
     mapping = dict(config.get("input_mapping") or {})
     placeholders = list(dict.fromkeys(re.findall(r"(?<!\{)\{([^{}]+)\}(?!\})", template)))
     for name in placeholders:
