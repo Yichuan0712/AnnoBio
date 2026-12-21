@@ -9552,7 +9552,7 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .node-settings-error { margin: 0; font-size: 11.5px; color: var(--diff-removed-text); }
 .node-settings-error[hidden] { display: none; }
 .node-settings-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.node-settings-params { border-top: 1px solid var(--border); padding-top: 8px; }
+.node-settings-params { padding-top: 2px; }
 /* The credential-mapping window (nodeCredentialMapping.js). */
 .modal-panel--node-settings { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column; }
 .modal-panel--node-settings .modal-body { overflow: auto; }
