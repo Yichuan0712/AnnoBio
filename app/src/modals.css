@@ -9547,6 +9547,7 @@ body.wd-image-dragging .wd-image-thumb { cursor: grabbing; }
 .node-settings-form .defaults-field--full { grid-column: 1 / -1; }
 .node-settings-form .dataset-meta-input { width: 100%; box-sizing: border-box; min-width: 0; }
 .node-settings-status { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--diff-removed-text); }
+.node-settings-choice-help { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-secondary, #6b7280); }
 .node-settings-note { margin: 0; font-size: 12px; line-height: 1.45; color: var(--warning, #b7791f); }
 .node-settings-error { margin: 0; font-size: 11.5px; color: var(--diff-removed-text); }
 .node-settings-error[hidden] { display: none; }

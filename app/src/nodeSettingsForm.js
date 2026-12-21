@@ -45,7 +45,10 @@ export function foldedRunSummary(modelName, runSettings) {
   const parts = [`Model: ${modelName || 'not chosen'}`];
   if (settings.run_max_tokens != null) parts.push(`Max tokens ${settings.run_max_tokens}`);
   if (settings.run_max_retries != null) parts.push(`Retries ${settings.run_max_retries}`);
-  if (settings.run_structured_mode) parts.push(`Structured output ${settings.run_structured_mode}`);
+  if (settings.run_structured_mode) {
+    const mode = RUN_FIELDS.find((f) => f.key === 'run_structured_mode');
+    parts.push(`Structured output: ${(mode?.choiceLabels?.[settings.run_structured_mode] || settings.run_structured_mode).split(':')[0]}`);
+  }
   Object.entries(settings.run_params || {}).forEach(([name, value]) => parts.push(`${name} ${value}`));
   return parts.join(' · ');
 }
@@ -96,13 +99,18 @@ function fieldControl(field, value, id) {
   }
   const control = field.type === 'choice'
     ? `<select id="${id}" class="dataset-meta-input" data-field="${field.key}">
-        <option value="">${field.placeholder || 'Default'}</option>
-        ${field.choices.map((c) => `<option value="${escapeHtml(c)}"${c === value ? ' selected' : ''}>${escapeHtml(c)}</option>`).join('')}
-      </select>`
+        <option value="">${escapeHtml(field.choiceLabels?.[''] || field.placeholder || 'Default')}</option>
+        ${field.choices.map((c) => `<option value="${escapeHtml(c)}"${c === value ? ' selected' : ''}>${escapeHtml(field.choiceLabels?.[c] || c)}</option>`).join('')}
+      </select>${field.choiceHelp ? `<p class="node-settings-choice-help" data-help-for="${field.key}">${escapeHtml(choiceHelp(field, value))}</p>` : ''}`
     : `<input type="number" id="${id}" class="dataset-meta-input" data-field="${field.key}" min="${field.min}" max="${field.max}"
         step="${field.type === 'int' || field.type === 'integer' ? 1 : 'any'}" value="${escapeHtml(value ?? '')}" placeholder="${escapeHtml(field.placeholder || '')}" />`;
   const range = field.min != null ? ` (${field.min}–${field.max})` : '';
   return `<label class="dataset-meta-label" for="${id}">${escapeHtml(field.label)}${range}</label>${control}`;
+}
+
+/** The line under a choice field saying what the chosen value does ('' = the blank choice). */
+export function choiceHelp(field, value) {
+  return field.choiceHelp?.[value ?? ''] ?? field.choiceHelp?.[''] ?? '';
 }
 
 function modelOptions(credentials, selectedId) {
@@ -146,7 +154,7 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, meth
     if (!state.credentialId) status = 'Choose a model first.';
     else if (!credential) status = `The credential this node uses${state.model ? ` (${state.model})` : ''} is not on this computer. Choose one, or add it in Settings → Credentials.`;
     const fields = kind === 'run' ? RUN_FIELDS : REVIEW_FIELDS.filter((f) => !f.methods || f.methods.includes(state.method || 'annobio_engine_v2'));
-    const generalHtml = fields.map((field) => `<div class="defaults-field">${fieldControl(field, state.settings[field.key], `${uid}-${field.key}`)}<p class="node-settings-error" data-error-for="${field.key}" hidden></p></div>`).join('');
+    const generalHtml = fields.map((field) => `<div class="defaults-field${field.full ? ' defaults-field--full' : ''}">${fieldControl(field, state.settings[field.key], `${uid}-${field.key}`)}<p class="node-settings-error" data-error-for="${field.key}" hidden></p></div>`).join('');
     let paramsHtml = '';
     if (kind === 'run') {
       const params = parseObject(state.settings.run_params);
@@ -243,6 +251,9 @@ export function mountNodeSettingsForm(container, { kind = 'run', get, save, meth
       void render();
     });
     container.querySelectorAll('[data-field]').forEach((el) => el.addEventListener('change', () => {
+      const help = container.querySelector(`[data-help-for="${el.dataset.field}"]`);
+      const field = RUN_FIELDS.find((f) => f.key === el.dataset.field);
+      if (help && field) help.textContent = choiceHelp(field, el.value);
       const settings = readAll();
       if (settings) save({ ...current(), settings });
     }));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { foldedRunSummary, readField, REVIEW_FIELDS, RUN_FIELDS, runSettingsSummary, unsupportedParams } from '../src/nodeSettingsForm.js';
+import { choiceHelp, foldedRunSummary, readField, REVIEW_FIELDS, RUN_FIELDS, runSettingsSummary, unsupportedParams } from '../src/nodeSettingsForm.js';
 
 test('a field outside its range or of the wrong type is refused beside it; blank means not set', () => {
   const maxTokens = RUN_FIELDS.find((f) => f.key === 'run_max_tokens');
@@ -20,8 +20,19 @@ test('a Generate may choose how it asks for structured output; blank is automati
   for (const value of ['json_schema', 'tool', 'json_object', 'prompt', 'text']) assert.deepEqual(readField(mode, value), { value });
   assert.deepEqual(readField(mode, ''), { value: null });
   assert.ok(readField(mode, 'strict').error);
-  assert.match(foldedRunSummary('gpt-4o', { run_structured_mode: 'prompt' }), /Structured output prompt/);
+  assert.match(foldedRunSummary('gpt-4o', { run_structured_mode: 'prompt' }), /Structured output: Output fields described after the prompt/);
+  assert.match(foldedRunSummary('gpt-4o', { run_structured_mode: 'json_schema' }), /Structured output: Strict schema(?! :)/);
   assert.doesNotMatch(foldedRunSummary('gpt-4o', {}), /Structured output/);
+});
+
+test('each Structured output choice has a readable label and a line saying what it sends', () => {
+  const mode = RUN_FIELDS.find((f) => f.key === 'run_structured_mode');
+  for (const value of ['', ...mode.choices]) {
+    assert.ok(mode.choiceLabels[value] && mode.choiceLabels[value] !== value, `label for "${value}"`);
+    assert.ok(choiceHelp(mode, value).length > 20, `help for "${value}"`);
+  }
+  assert.equal(choiceHelp(mode, undefined), choiceHelp(mode, ''));
+  assert.match(choiceHelp(mode, 'text'), /one row and one text field/);
 });
 
 test('parameters the model does not list are flagged', () => {

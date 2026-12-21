@@ -21,7 +21,27 @@ export const RUN_FIELDS = [
   // the model accepts. Strict schema decoding (json_schema, tool) can change what a model answers; json_object
   // and prompt send the schema as text after the prompt; text sends the prompt alone and the whole reply is the
   // value of the Prompt's one text output field (One row, one text field only).
-  { key: 'run_structured_mode', label: 'Structured output', type: 'choice', choices: ['json_schema', 'tool', 'json_object', 'prompt', 'text'], placeholder: 'Automatic' },
+  {
+    key: 'run_structured_mode', label: 'Structured output', type: 'choice', full: true,
+    choices: ['json_schema', 'tool', 'json_object', 'prompt', 'text'], placeholder: 'Automatic',
+    // What the dropdown shows for each value, and the line under it saying what the choice sends.
+    choiceLabels: {
+      '': 'Automatic (the strictest way the model accepts)',
+      json_schema: 'Strict schema: replies can only fit the output fields',
+      tool: 'Tool call: the output fields as a forced function call',
+      json_object: 'JSON reply, output fields described after the prompt',
+      prompt: 'Output fields described after the prompt',
+      text: 'Prompt as written, whole reply as the one text field',
+    },
+    choiceHelp: {
+      '': 'Uses the strictest way the model accepts, usually Strict schema. Strict decoding can change what a model answers: to match a published method, choose how it asked.',
+      json_schema: 'The model can only produce a reply that fits the output fields (the provider enforces it while it writes). Reliable shape, but it can change what the model lists.',
+      tool: 'The model is made to call a function whose arguments are the output fields.',
+      json_object: 'The output fields are described in text after the prompt, and the model must reply with JSON.',
+      prompt: 'The output fields are described in text after the prompt and the reply is read as JSON. Nothing is enforced, as when a method asks for its format in words.',
+      text: 'The prompt is sent exactly as written, with nothing added, and the whole reply becomes the output. For a method whose prompt sets its own reply format, read by a later Process. Only for a Prompt with one row and one text field.',
+    },
+  },
 ];
 
 const DSPY = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'];
