@@ -697,7 +697,7 @@ def run_structured(
     if structured_mode is None or result["tried"]:
         structured_modes.learn(key, mode, result["tried"][-1]["error"] if result["tried"] else "")
     out = result["output"]
-    used_fallback = mode in ("json_object", "prompt")
+    used_fallback = mode in ("json_object", "prompt", "text")
     if not return_debug:
         return (out, used_fallback)
     debug = {

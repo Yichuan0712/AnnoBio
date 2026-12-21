@@ -27,17 +27,33 @@ import threading
 from typing import Any, Callable
 
 MODES = ("json_schema", "tool", "json_object", "prompt")
+# A node may also choose "text": the prompt is sent alone (nothing about a schema is added) and the whole reply is
+# the value of the Prompt's one text output field. Only for a One-row Prompt with exactly one text field; never a
+# fallback (a reply is always text), so it is not in MODES.
+TEXT_MODE = "text"
+NODE_MODES = MODES + (TEXT_MODE,)
 
 
 def check_mode(value: Any) -> str | None:
-    """A Generate node's chosen structured output mode (runSettings.run_structured_mode): one of MODES,
+    """A Generate node's chosen structured output mode (runSettings.run_structured_mode): one of NODE_MODES,
     or None (blank) for automatic, the first mode the model accepts. The mode changes what the model is
-    sent (strict schema decoding, a tool call, or the schema as text), and so can change its answers."""
+    sent (strict schema decoding, a tool call, the schema as text, or the prompt alone), and so can change
+    its answers."""
     if value is None or value == "":
         return None
-    if not isinstance(value, str) or value not in MODES:
-        raise ValueError(f"run_structured_mode must be one of {', '.join(MODES)} (or blank for automatic).")
+    if not isinstance(value, str) or value not in NODE_MODES:
+        raise ValueError(f"run_structured_mode must be one of {', '.join(NODE_MODES)} (or blank for automatic).")
     return value
+
+
+def text_mode_field(schema: dict) -> str | None:
+    """The one string property of a JSON Schema (nullable allowed), the field a text-mode reply fills; else None."""
+    props = (schema or {}).get("properties") or {}
+    if len(props) != 1:
+        return None
+    name, spec = next(iter(props.items()))
+    types = [spec.get("type")] + [s.get("type") for s in spec.get("anyOf") or [] if isinstance(s, dict)]
+    return name if "string" in types and all(t in ("string", "null", None) for t in types) else None
 TOOL_NAME = "submit_output"
 
 
@@ -398,6 +414,8 @@ def run(
 
     Returns {"output", "mode", "repaired", "response", "raw_text", "tried": [{"mode", "error"}]}.
     """
+    if start_mode == TEXT_MODE:
+        return _run_text(send, messages, schema, validate, max_tokens)
     start = MODES.index(start_mode) if start_mode in MODES else 0
     tried: list[dict] = []
     for mode in MODES[start:]:
@@ -425,6 +443,20 @@ def run(
             "response": response, "raw_text": raw_text, "tried": tried,
         }
     raise StructuredOutputError("No structured output mode worked.")  # unreachable: the last mode raises
+
+
+def _run_text(send, messages, schema, validate, max_tokens) -> dict:
+    """Text mode: the prompt alone; the reply text (stripped) is the value of the schema's one string field."""
+    field = text_mode_field(schema)
+    if field is None:
+        raise ValueError("Text output needs exactly one text output field.")
+    response = send({"messages": messages})
+    _refuse_on_refusal(response)
+    _, raw_text, finish = read_reply(TEXT_MODE, response)
+    if finish == "length":
+        raise _truncated(max_tokens)
+    return {"output": validate({field: raw_text}), "mode": TEXT_MODE, "repaired": False,
+            "response": response, "raw_text": raw_text, "tried": []}
 
 
 def _validated(send, mode, request, response, validate, array_key, max_tokens):

@@ -17,7 +17,7 @@ test('a field outside its range or of the wrong type is refused beside it; blank
 
 test('a Generate may choose how it asks for structured output; blank is automatic', () => {
   const mode = RUN_FIELDS.find((f) => f.key === 'run_structured_mode');
-  for (const value of ['json_schema', 'tool', 'json_object', 'prompt']) assert.deepEqual(readField(mode, value), { value });
+  for (const value of ['json_schema', 'tool', 'json_object', 'prompt', 'text']) assert.deepEqual(readField(mode, value), { value });
   assert.deepEqual(readField(mode, ''), { value: null });
   assert.ok(readField(mode, 'strict').error);
   assert.match(foldedRunSummary('gpt-4o', { run_structured_mode: 'prompt' }), /Structured output prompt/);

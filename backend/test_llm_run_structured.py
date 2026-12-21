@@ -117,6 +117,16 @@ class RunStructuredTest(unittest.TestCase):
         _, calls = self.call([reply('{"rows": []}')])
         self.assertEqual(calls[0]["response_format"]["type"], "json_schema")
 
+    def test_text_mode_returns_the_reply_text_as_the_field(self):
+        model = build_output_model([{"key": "reply", "type": "str"}])
+        (out, used_fallback), calls = self.call([reply("triples: A INDUCES B")], structured_mode="text",
+                                                response_model=model, return_shape="single")
+        self.assertEqual(out, {"reply": "triples: A INDUCES B"})
+        self.assertTrue(used_fallback)
+        self.assertEqual(calls[0]["messages"], [{"role": "user", "content": "List."}])
+        self.assertNotIn("response_format", calls[0])
+        self.assertIsNone(self.memory.get(llm.structured_mode_key("openai", "gpt-4o-mini", "")))
+
     def test_a_chosen_mode_the_provider_rejects_moves_down_and_is_remembered(self):
         _, calls = self.call([rejected(), reply('{"rows": []}')], structured_mode="tool",
                              provider="deepseek", model="deepseek-chat")

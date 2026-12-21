@@ -279,6 +279,16 @@ else:
                                      "exported_engine.litellm_engine": engine, "litellm": litellm}):
             exec(base_source, base.__dict__)
             exec(engine_source, engine.__dict__)
+            config = {"provider": "openai", "model": "gpt-4o-mini", "structured_mode": "text"}
+            litellm.completion.return_value = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="plain reply"))])
+            with patch.dict(os.environ, {}, clear=True):
+                output = engine.LiteLLMEngine().complete(content="Read this.", output_schema=schema, model_config=config)
+            self.assertEqual(output, {"answer": "plain reply"})
+            sent = litellm.completion.call_args.kwargs
+            self.assertNotIn("response_format", sent)
+            self.assertEqual(sent["messages"], [{"role": "user", "content": "Read this."}])
+            litellm.completion.return_value = SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content='```json\n{"answer": "ok"}\n```'))])
             for mode, expected_format in ((None, "json_schema"), ("json_schema", "json_schema"),
                                           ("json_object", "json_object"), ("prompt", None)):
                 with self.subTest(mode=mode), patch.dict(os.environ, {}, clear=True):

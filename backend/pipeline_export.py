@@ -264,6 +264,14 @@ def schema_as_text(content, output_schema: dict[str, Any], mode: str) -> dict[st
     return {"messages": messages, "response_format": {"type": "json_object"} if mode == "json_object" else None}
 
 
+def text_output(raw: Any, output_schema: dict[str, Any]) -> dict[str, Any]:
+    """A text-mode reply (the Generate node's structured mode "text"): the reply is the one text output field."""
+    fields = list(output_schema.get("fields") or [])
+    if len(fields) != 1:
+        raise ValueError("Text output needs exactly one output field.")
+    return parse_structured_content({str(fields[0]["key"]): str(raw or "").strip()}, output_schema)
+
+
 def parse_structured_content(
     value: Any,
     output_schema: dict[str, Any],
@@ -573,7 +581,7 @@ from typing import Any
 
 from litellm import completion
 
-from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text
+from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text, text_output
 
 
 def _resolve_model_name(provider: str, model: str) -> str:
@@ -627,6 +635,8 @@ class LiteLLMEngine(BaseEngine):
             kwargs.update(schema_as_text(content, output_schema, model_config["structured_mode"]))
             if kwargs["response_format"] is None:
                 kwargs.pop("response_format")
+        elif model_config.get("structured_mode") == "text":
+            kwargs.pop("response_format")  # the prompt alone; the reply is the one text field
         # The Generate node's generation parameters (temperature, seed, ...), when it set any.
         kwargs.update(model_config.get("params") or {})
         # When ANNOBIO_API_KEY is blank, LiteLLM can use its normal provider-specific variables
@@ -650,6 +660,8 @@ class LiteLLMEngine(BaseEngine):
                 kwargs["messages"] = [{"role": "user", "content": [*content, {"type": "text", "text": fallback}]}]
             response = completion(**kwargs)
         message = response.choices[0].message
+        if model_config.get("structured_mode") == "text":
+            return text_output(getattr(message, "content", ""), output_schema)
         parsed = getattr(message, "parsed", None)
         raw = parsed if parsed is not None else getattr(message, "content", "")
         return parse_structured_content(raw, output_schema)
@@ -666,7 +678,7 @@ from typing import Any
 
 import httpx
 
-from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text
+from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text, text_output
 
 
 class OpenRouterEngine(BaseEngine):
@@ -704,6 +716,8 @@ class OpenRouterEngine(BaseEngine):
             payload.update(schema_as_text(content, output_schema, model_config["structured_mode"]))
             if payload["response_format"] is None:
                 payload.pop("response_format")
+        elif model_config.get("structured_mode") == "text":
+            payload.pop("response_format")  # the prompt alone; the reply is the one text field
         # The Generate node's generation parameters (temperature, seed, ...), when it set any.
         payload.update(model_config.get("params") or {})
         response = self._post(f"{base_url}/chat/completions", headers, payload)
@@ -719,6 +733,8 @@ class OpenRouterEngine(BaseEngine):
             response = self._post(f"{base_url}/chat/completions", headers, payload)
         response.raise_for_status()
         raw = response.json()["choices"][0]["message"].get("content", "")
+        if model_config.get("structured_mode") == "text":
+            return text_output(raw, output_schema)
         return parse_structured_content(raw, output_schema)
 
     @staticmethod

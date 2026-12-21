@@ -302,6 +302,31 @@ class CheckModeTest(unittest.TestCase):
         for bad in ("strict", 1, ["prompt"], "Prompt"):
             with self.assertRaises(ValueError):
                 core.check_mode(bad)
+        self.assertEqual(core.check_mode("text"), "text")
+
+    def test_text_mode_sends_the_prompt_alone_and_takes_the_reply_as_the_one_field(self):
+        schema = {"type": "object", "properties": {"reply": {"type": "string", "title": "Reply"}}, "required": ["reply"]}
+        sent = []
+
+        def send(request):
+            sent.append(request)
+            message = {"content": "triples: A INDUCES B; C INDUCES D"}
+            return {"choices": [{"message": message, "finish_reason": "stop"}]}
+
+        out = core.run(send, messages=[{"role": "user", "content": "Prompt."}], schema=schema,
+                       validate=lambda data: data, start_mode="text")
+        self.assertEqual(sent, [{"messages": [{"role": "user", "content": "Prompt."}]}])
+        self.assertEqual(out["output"], {"reply": "triples: A INDUCES B; C INDUCES D"})
+        self.assertEqual((out["mode"], out["tried"], out["repaired"]), ("text", [], False))
+
+    def test_text_mode_needs_exactly_one_string_field_and_is_never_a_fallback(self):
+        two = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}
+        with self.assertRaises(ValueError):
+            core.run(lambda r: None, messages=[{"role": "user", "content": "x"}], schema=two,
+                     validate=lambda d: d, start_mode="text")
+        self.assertNotIn("text", core.MODES)
+        self.assertTrue(core.text_mode_field({"type": "object", "properties": {"a": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}))
+        self.assertIsNone(core.text_mode_field({"type": "object", "properties": {"a": {"type": "number"}}}))
 
 
 if __name__ == "__main__":

@@ -308,6 +308,15 @@ class PipelineCompileTests(unittest.TestCase):
         self.assertNotIn("run_structured_mode", self.valid(state)["jobs"][0]["config"]["settings"])
         state["nodes"][2]["runSettings"] = {"run_structured_mode": "strict"}
         self.error(state, "INVALID_RUN_SETTING")
+        # text: the reply itself is the one output field, so only a One-row Prompt with one text field
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": "text"}
+        self.assertEqual(self.valid(state)["jobs"][0]["config"]["settings"]["run_structured_mode"], "text")
+        state["nodes"][1]["outputFormat"] = {"returnShape": "single", "fields": [{"key": "a", "type": "str"}, {"key": "b", "type": "str"}]}
+        self.error(state, "INVALID_RUN_SETTING")
+        state["nodes"][1]["outputFormat"] = {"returnShape": "single", "fields": [{"key": "a", "type": "float"}]}
+        self.error(state, "INVALID_RUN_SETTING")
+        state["nodes"][1]["outputFormat"] = {"returnShape": "table", "fields": [{"key": "a", "type": "str"}]}
+        self.error(state, "INVALID_RUN_SETTING")
 
     def test_multiple_diagnostics_invalid_json_and_duplicate_schema(self):
         state = simple()

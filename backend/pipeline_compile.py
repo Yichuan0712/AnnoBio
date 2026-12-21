@@ -428,6 +428,14 @@ class _Compiler:
                 settings["run_structured_mode"] = check_structured_mode(overrides["run_structured_mode"])
             except ValueError as exc:
                 self.report("INVALID_RUN_SETTING", rid, "runSettings.run_structured_mode", str(exc))
+            else:
+                # text: the whole reply is the value of the one output field
+                if settings["run_structured_mode"] == "text" and not (
+                        shape == "single" and len(normalized) == 1 and normalized[0].get("type") == "str"
+                        and "enum" not in normalized[0] and "enum_from_input" not in normalized[0]):
+                    del settings["run_structured_mode"]
+                    self.report("INVALID_RUN_SETTING", rid, "runSettings.run_structured_mode",
+                                "Text output needs a One-row Prompt with exactly one text output field.")
         mapping = self.obj(run.get("runInputToColumn"), rid, "runInputToColumn")
         self.jobs[jid] = {"id": jid, "type": "llm", "inputs": {"data": aid}, "outputs": {}, "depends_on": [],
                           # input_types is filled from the mapped columns in validate_llm_inputs.
