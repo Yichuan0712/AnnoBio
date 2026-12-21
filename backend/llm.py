@@ -692,7 +692,10 @@ def run_structured(
     if result["tried"]:
         rejected = "; ".join(f"{t['mode']}: {t['error'][:200]}" for t in result["tried"])
         safe_print(_HL + f"[LLM] Structured output via {mode} for {key[1]} (rejected {rejected})" + _R, flush=True)
-    structured_modes.learn(key, mode, result["tried"][-1]["error"] if result["tried"] else "")
+    # A mode the caller chose (a Generate node's run_structured_mode) is that node's choice, not what the
+    # model needs: remember a mode only when found automatically or when the provider rejected one.
+    if structured_mode is None or result["tried"]:
+        structured_modes.learn(key, mode, result["tried"][-1]["error"] if result["tried"] else "")
     out = result["output"]
     used_fallback = mode in ("json_object", "prompt")
     if not return_debug:

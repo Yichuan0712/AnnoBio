@@ -253,6 +253,17 @@ def json_instruction(output_schema: dict[str, Any]) -> str:
     )
 
 
+def schema_as_text(content, output_schema: dict[str, Any], mode: str) -> dict[str, Any]:
+    """Request fields that send the schema as text after the prompt (a node's json_object / prompt mode):
+    the messages, and response_format json_object (json_object) or None (prompt: none is sent)."""
+    instruction = json_instruction(output_schema)
+    if isinstance(content, str):
+        messages = [{"role": "user", "content": content + instruction}]
+    else:
+        messages = [{"role": "user", "content": [*content, {"type": "text", "text": instruction}]}]
+    return {"messages": messages, "response_format": {"type": "json_object"} if mode == "json_object" else None}
+
+
 def parse_structured_content(
     value: Any,
     output_schema: dict[str, Any],
@@ -562,7 +573,7 @@ from typing import Any
 
 from litellm import completion
 
-from .base import BaseEngine, json_instruction, parse_structured_content, response_format
+from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text
 
 
 def _resolve_model_name(provider: str, model: str) -> str:
@@ -610,6 +621,12 @@ class LiteLLMEngine(BaseEngine):
             "max_tokens": int(model_config.get("max_tokens") or 8192),
             "response_format": response_format(output_schema),
         }
+        # The Generate node's structured output mode, when it chose one: json_object / prompt send the
+        # schema as text (json_object also asks for a JSON object); json_schema / tool use the strict schema.
+        if model_config.get("structured_mode") in ("json_object", "prompt"):
+            kwargs.update(schema_as_text(content, output_schema, model_config["structured_mode"]))
+            if kwargs["response_format"] is None:
+                kwargs.pop("response_format")
         # The Generate node's generation parameters (temperature, seed, ...), when it set any.
         kwargs.update(model_config.get("params") or {})
         # When ANNOBIO_API_KEY is blank, LiteLLM can use its normal provider-specific variables
@@ -649,7 +666,7 @@ from typing import Any
 
 import httpx
 
-from .base import BaseEngine, json_instruction, parse_structured_content, response_format
+from .base import BaseEngine, json_instruction, parse_structured_content, response_format, schema_as_text
 
 
 class OpenRouterEngine(BaseEngine):
@@ -682,6 +699,11 @@ class OpenRouterEngine(BaseEngine):
             "max_tokens": int(model_config.get("max_tokens") or 8192),
             "response_format": response_format(output_schema),
         }
+        # The Generate node's structured output mode, when it chose one (see LiteLLMEngine).
+        if model_config.get("structured_mode") in ("json_object", "prompt"):
+            payload.update(schema_as_text(content, output_schema, model_config["structured_mode"]))
+            if payload["response_format"] is None:
+                payload.pop("response_format")
         # The Generate node's generation parameters (temperature, seed, ...), when it set any.
         payload.update(model_config.get("params") or {})
         response = self._post(f"{base_url}/chat/completions", headers, payload)

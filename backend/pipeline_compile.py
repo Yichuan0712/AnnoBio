@@ -16,17 +16,20 @@ import re
 from typing import Any
 
 if __package__:
+    from .llm_structured import check_mode as check_structured_mode
     from .model_params import validate_run_params
     from .process_outputs import detect_process_outputs
     from .run_output_schema import ENUM_TYPES, check_allowed_values, check_min_items
 else:
+    from llm_structured import check_mode as check_structured_mode
     from model_params import validate_run_params
     from process_outputs import detect_process_outputs
     from run_output_schema import ENUM_TYPES, check_allowed_values, check_min_items
 
 
 RUN_SETTINGS = {"run_max_tokens": (256, 131072), "run_max_retries": (0, 5), "run_concurrency": (1, 10)}
-# runSettings may also hold "run_params" (model_params.py), the node's own generation parameters.
+# runSettings may also hold "run_params" (model_params.py), the node's own generation parameters, and
+# "run_structured_mode" (llm_structured.MODES), how it asks for structured output.
 CELL_TYPES = {"text", "image", "pdf"}
 OUTPUT_TYPES = {"str", "float", "list_str", "list_float"}
 PLACEHOLDER = re.compile(r"(?<!\{)\{([^{}]+)\}(?!\})")
@@ -419,6 +422,12 @@ class _Compiler:
             else:
                 if params:
                     settings["run_params"] = params
+        # How the node asks for structured output (llm_structured.MODES); absent or blank = automatic.
+        if overrides.get("run_structured_mode") not in (None, ""):
+            try:
+                settings["run_structured_mode"] = check_structured_mode(overrides["run_structured_mode"])
+            except ValueError as exc:
+                self.report("INVALID_RUN_SETTING", rid, "runSettings.run_structured_mode", str(exc))
         mapping = self.obj(run.get("runInputToColumn"), rid, "runInputToColumn")
         self.jobs[jid] = {"id": jid, "type": "llm", "inputs": {"data": aid}, "outputs": {}, "depends_on": [],
                           # input_types is filled from the mapped columns in validate_llm_inputs.

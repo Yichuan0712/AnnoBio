@@ -93,6 +93,15 @@ class CompiledExportTests(unittest.TestCase):
                 for value in ("gemini-2.5-flash", "https://private-api.example.test", "PRIVATE_KEY", "PRIVATE_CREDENTIAL"):
                     self.assertNotIn(value, combined)
 
+    def test_the_generates_structured_mode_is_exported_with_its_model(self):
+        state = simple()
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": "prompt"}
+        files = self.files(self.build(state)[1])
+        manifest = json.loads(files["pipeline.json"])
+        steps = [s for s in manifest.get("route", manifest.get("graph", {}).get("steps", [])) if s["type"] == "prompt"]
+        self.assertEqual([s["model"].get("structured_mode") for s in steps], ["prompt"])
+        self.assertIn("'structured_mode': 'prompt'", files[steps[0]["source"]])
+
     def test_multi_input_export_accepts_named_workbooks(self):
         state = {"nodes": [dataset("raw", ["text"]), dataset("lookup", ["suffix"]),
                            process("join",

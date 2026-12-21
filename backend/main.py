@@ -80,6 +80,7 @@ from llm import (
     structured_modes as llm_structured_modes,
 )
 import llm_usage
+from llm_structured import check_mode as check_structured_mode
 from model_params import param_fields, validate_run_params
 from model_settings import clean_model_settings, settings_for_model, validate_model_settings
 import node_settings
@@ -352,7 +353,9 @@ class SettingsPatch(BaseModel):
 # Review settings dialogs); anything else in a request's settings_overrides is rejected. A Generate's
 # "run_params" are its own generation parameters (model_params.py: temperature, seed, ...), merged over
 # its model's run_params per parameter (model_settings.with_node_overrides).
-RUN_SETTINGS_OVERRIDE_KEYS = frozenset({"run_max_tokens", "run_max_retries", "run_concurrency", "run_params"})
+# "run_structured_mode" is how it asks for structured output (llm_structured.MODES; absent = automatic).
+RUN_SETTINGS_OVERRIDE_KEYS = frozenset({"run_max_tokens", "run_max_retries", "run_concurrency", "run_params",
+                                        "run_structured_mode"})
 REVIEW_SETTINGS_OVERRIDE_KEYS = frozenset({
     "review_max_tokens",
     "review_max_failed_rows",
@@ -380,8 +383,11 @@ def _validate_settings_overrides(overrides: dict | None, allowed: frozenset) -> 
         raise ValueError(f"Unsupported settings override: {', '.join(unknown)}")
     overrides = dict(overrides)
     params = overrides.pop("run_params", None)
+    mode = check_structured_mode(overrides.pop("run_structured_mode", None))
     patch = SettingsPatch(**overrides)
     out = {k: v for k, v in patch.model_dump().items() if k in allowed and v is not None}
+    if mode:
+        out["run_structured_mode"] = mode
     if params is not None:
         params = validate_run_params(params)
         if params:
@@ -441,7 +447,7 @@ class RunRequest(BaseModel):
         return self
     output_schema: dict = Field(..., description="return_shape + fields: [{ key, type, description?, allow_none?, enum? (allowed values), enum_from_input? (per-row values: each sample's enum_values) }]")
     run_node_id: str | None = Field(default=None, description="Frontend Generate node id for correlation when polling")
-    settings_overrides: dict | None = Field(default=None, description="Per-Generate-node run_max_tokens / run_max_retries / run_concurrency / run_params ({temperature, seed, ...}, merged over the model's)")
+    settings_overrides: dict | None = Field(default=None, description="Per-Generate-node run_max_tokens / run_max_retries / run_concurrency / run_params ({temperature, seed, ...}) / run_structured_mode (json_schema, tool, json_object, prompt; absent = automatic)")
 
     @field_validator("settings_overrides")
     @classmethod
@@ -2049,6 +2055,7 @@ def _do_run_work(
                         return_shape=return_shape,
                         return_debug=True,
                         params=run_params,
+                        structured_mode=run_settings.get("run_structured_mode"),
                     )
                     if isinstance(debug, dict):
                         calls.extend(debug.get("calls") or [])

@@ -27,6 +27,17 @@ import threading
 from typing import Any, Callable
 
 MODES = ("json_schema", "tool", "json_object", "prompt")
+
+
+def check_mode(value: Any) -> str | None:
+    """A Generate node's chosen structured output mode (runSettings.run_structured_mode): one of MODES,
+    or None (blank) for automatic, the first mode the model accepts. The mode changes what the model is
+    sent (strict schema decoding, a tool call, or the schema as text), and so can change its answers."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or value not in MODES:
+        raise ValueError(f"run_structured_mode must be one of {', '.join(MODES)} (or blank for automatic).")
+    return value
 TOOL_NAME = "submit_output"
 
 

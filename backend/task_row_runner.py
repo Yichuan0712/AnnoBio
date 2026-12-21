@@ -58,6 +58,8 @@ def make_row_runner(*, provider: str, model: str, api_key: str, base_url: str, o
     max_tokens = int(run_settings.get("run_max_tokens") or 8192)
     params = dict(run_settings.get("run_params") or {})
     retries = min(5, max(0, int(run_settings.get("run_max_retries", 0) or 0)))
+    # The Generate node's structured output mode, when it chose one (sent only then: older fakes lack it).
+    mode_kwargs = {"structured_mode": run_settings["run_structured_mode"]} if run_settings.get("run_structured_mode") else {}
 
     def run(template: str, values: dict[str, Any]) -> list[dict]:
         prompt = compile_prompt_content(template, values or {}, project_session_id)
@@ -67,7 +69,7 @@ def make_row_runner(*, provider: str, model: str, api_key: str, base_url: str, o
         for attempt in range(retries + 1):
             out, _used_fallback = run_structured(provider=provider, model=model, api_key=api_key, base_url=base_url,
                                                  prompt=prompt, response_model=row_model, max_tokens=max_tokens,
-                                                 return_shape=shape, params=params)
+                                                 return_shape=shape, params=params, **mode_kwargs)
             if shape == "table" and isinstance(out, dict) and "rows" in out:
                 out = out["rows"]
             if run_structured_output_is_empty(out, shape, output_fields):

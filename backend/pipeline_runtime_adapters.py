@@ -203,6 +203,9 @@ def execute_llm_job(job: dict, table: dict, credential: dict, project_session_id
     max_tokens = int(settings.get("run_max_tokens") or 8192)
     params = dict(settings.get("run_params") or {})
     extra = {"params": params} if params else {}
+    if settings.get("run_structured_mode"):
+        # The Generate node's structured output mode (llm_structured.MODES); absent = automatic.
+        extra["structured_mode"] = settings["run_structured_mode"]
     row_usage: dict[int, dict] = {}
     usage_lock = threading.Lock()
 

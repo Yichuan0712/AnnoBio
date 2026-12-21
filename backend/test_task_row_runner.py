@@ -33,6 +33,13 @@ class TaskRowRunnerTests(unittest.TestCase):
         self.assertEqual(call["prompt"], "Find the drug in: Took aspirin.")
         self.assertEqual((call["max_tokens"], call["params"], call["return_shape"]), (1234, {"temperature": 0}, "single"))
 
+    def test_the_nodes_structured_mode_is_passed_only_when_chosen(self):
+        fake = Fake([{"drug_name": "a"}, {"drug_name": "b"}])
+        runner(fake)("{text}", {"text": "t"})
+        self.assertNotIn("structured_mode", fake.calls[0])
+        runner(fake, settings={"run_max_tokens": 100, "run_structured_mode": "prompt"})("{text}", {"text": "t"})
+        self.assertEqual(fake.calls[1]["structured_mode"], "prompt")
+
     def test_json_braces_in_the_prompt_are_left_alone(self):
         fake = Fake([{"drug_name": "x"}])
         runner(fake)('Example: {"drug name": "aspirin"}\nNow: {text}', {"text": "t"})

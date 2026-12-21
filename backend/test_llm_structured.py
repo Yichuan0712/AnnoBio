@@ -293,5 +293,16 @@ class ModeMemoryTest(unittest.TestCase):
         self.assertEqual(memory.get("m"), "tool")
 
 
+class CheckModeTest(unittest.TestCase):
+    def test_a_node_may_choose_one_of_the_modes_or_none(self):
+        for mode in core.MODES:
+            self.assertEqual(core.check_mode(mode), mode)
+        self.assertIsNone(core.check_mode(None))
+        self.assertIsNone(core.check_mode(""))
+        for bad in ("strict", 1, ["prompt"], "Prompt"):
+            with self.assertRaises(ValueError):
+                core.check_mode(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

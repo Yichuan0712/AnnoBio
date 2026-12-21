@@ -391,6 +391,24 @@ class PipelineRunnerTests(unittest.TestCase):
         self.assertEqual(result["headers"], ["Input: #", "Input: text", "Output: #", "Output: Item"])
         self.assertEqual(result["rows"], [[1, "source", 1, "a"], [1, "source", 2, "b"]])
 
+    def test_llm_job_passes_the_nodes_structured_mode(self):
+        seen = []
+
+        def invoke(**kwargs):
+            seen.append(kwargs)
+            return {"item": "a"}, True, {}
+
+        for settings, expected in (({}, None), ({"run_structured_mode": "prompt"}, "prompt")):
+            job = {"id": "llm:mode", "config": {
+                "text": "Read {text}", "input_mapping": {"text": "text"}, "input_types": {"text": "text"},
+                "output_schema": {"return_shape": "single", "fields": [
+                    {"key": "item", "display": "Item", "type": "str", "allow_none": False}]},
+                "settings": {"run_max_tokens": 100, "run_max_retries": 0, "run_concurrency": 1, **settings},
+            }}
+            execute_llm_job(job, {"headers": ["text"], "rows": [["x"]]}, {"model": "mock", "api_key": "secret"},
+                            None, threading.Event(), invoke=invoke)
+            self.assertEqual(seen[-1].get("structured_mode"), expected)
+
     def test_cancel_stops_new_jobs_and_marks_the_run(self):
         state, route = serial_state([["one"]])
         state["nodes"] = state["nodes"][:3]

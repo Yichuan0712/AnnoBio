@@ -4,7 +4,7 @@
  * Optimize window (editable until that Optimize starts). Runs read only these values; the values in
  * Settings → Generate / Optimize only prefill new nodes.
  *
- * Generate: model (runCredentialId + runModel), runSettings {run_max_tokens, run_max_retries, run_params}.
+ * Generate: model (runCredentialId + runModel), runSettings {run_max_tokens, run_max_retries, run_structured_mode, run_params}.
  *   The parameters listed are those the model takes (GET /api/credentials/{id}/run-params, as Settings did);
  *   an empty one is not sent. A new node is prefilled by POST /api/node-settings/prefill (temperature 0 and
  *   seed 42 when the model takes them; Max tokens lowered to the model's output limit, with a note).
@@ -45,6 +45,7 @@ export function foldedRunSummary(modelName, runSettings) {
   const parts = [`Model: ${modelName || 'not chosen'}`];
   if (settings.run_max_tokens != null) parts.push(`Max tokens ${settings.run_max_tokens}`);
   if (settings.run_max_retries != null) parts.push(`Retries ${settings.run_max_retries}`);
+  if (settings.run_structured_mode) parts.push(`Structured output ${settings.run_structured_mode}`);
   Object.entries(settings.run_params || {}).forEach(([name, value]) => parts.push(`${name} ${value}`));
   return parts.join(' · ');
 }

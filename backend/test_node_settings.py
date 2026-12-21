@@ -43,6 +43,16 @@ class RuntimeTest(unittest.TestCase):
         out = node_settings.run_settings_for(LEGACY, "other", {"run_max_tokens": 1000, "run_max_retries": 0, "run_concurrency": 2})
         self.assertEqual((out["run_max_tokens"], out["run_max_retries"], out["run_concurrency"], out["run_params"]), (1000, 0, 2, {}))
 
+    def test_a_run_reads_the_nodes_structured_mode(self):
+        self.assertIsNone(node_settings.run_settings_for(LEGACY, "cred", {})["run_structured_mode"])
+        out = node_settings.run_settings_for(LEGACY, "cred", {"run_structured_mode": "prompt"})
+        self.assertEqual(out["run_structured_mode"], "prompt")
+        self.assertEqual(main._validate_settings_overrides({"run_structured_mode": "json_object"}, main.RUN_SETTINGS_OVERRIDE_KEYS),
+                         {"run_structured_mode": "json_object"})
+        self.assertEqual(main._validate_settings_overrides({"run_structured_mode": ""}, main.RUN_SETTINGS_OVERRIDE_KEYS), {})
+        with self.assertRaises(ValueError):
+            main._validate_settings_overrides({"run_structured_mode": "strict"}, main.RUN_SETTINGS_OVERRIDE_KEYS)
+
     def test_optimize_reads_only_the_optimize_node(self):
         out = node_settings.review_settings_for(LEGACY, {"gepa_max_iterations": 5})
         self.assertEqual((out["review_max_tokens"], out["gepa_max_iterations"]), (32768, 5))

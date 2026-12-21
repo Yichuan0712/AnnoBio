@@ -134,6 +134,9 @@ def export_compiled_pipeline(*, spec, name, models=None, author_name="", generat
             if cfg["settings"].get("run_params"):
                 # The Generate node's own generation parameters (temperature, seed, ...), sent with each call.
                 model["params"] = dict(cfg["settings"]["run_params"])
+            if cfg["settings"].get("run_structured_mode"):
+                # How the Generate node asks for structured output (json_schema, tool, json_object, prompt).
+                model["structured_mode"] = cfg["settings"]["run_structured_mode"]
             title, prompt_config, module_source = render._prompt_module(title, cfg, model, metadata)
             module = f"prompt_{number:02d}_{render._identifier(title, 'prompt')}"
             step = {"type": "prompt", "id": source[jid]["node_ids"][0], "run_id": source[jid]["node_ids"][1],

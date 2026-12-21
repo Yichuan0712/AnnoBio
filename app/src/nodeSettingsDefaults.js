@@ -17,6 +17,10 @@ export const DEFAULT_REVIEW_METHOD = 'annobio_engine_v2';
 export const RUN_FIELDS = [
   { key: 'run_max_tokens', label: 'Max tokens', type: 'int', min: 256, max: 131072 },
   { key: 'run_max_retries', label: 'Max retries on error', type: 'int', min: 0, max: 5 },
+  // How the Generate asks for structured output (backend llm_structured.MODES): blank = automatic, the first
+  // the model accepts. Strict schema decoding (json_schema, tool) can change what a model answers; json_object
+  // and prompt send the schema as text after the prompt.
+  { key: 'run_structured_mode', label: 'Structured output', type: 'choice', choices: ['json_schema', 'tool', 'json_object', 'prompt'], placeholder: 'Automatic' },
 ];
 
 const DSPY = ['gepa', 'miprov2', 'bootstrap_fewshot', 'textgrad', 'copro', 'simba'];

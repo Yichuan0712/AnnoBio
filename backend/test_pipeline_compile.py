@@ -299,6 +299,16 @@ class PipelineCompileTests(unittest.TestCase):
         result = self.compile(state, run_defaults={})
         self.assertEqual(set(result["spec"]["jobs"][0]["config"]["unresolved_settings"]), set(DEFAULTS))
 
+    def test_a_generate_may_choose_its_structured_output_mode(self):
+        state = simple()
+        self.assertNotIn("run_structured_mode", self.valid(state)["jobs"][0]["config"]["settings"])
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": "prompt"}
+        self.assertEqual(self.valid(state)["jobs"][0]["config"]["settings"]["run_structured_mode"], "prompt")
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": ""}
+        self.assertNotIn("run_structured_mode", self.valid(state)["jobs"][0]["config"]["settings"])
+        state["nodes"][2]["runSettings"] = {"run_structured_mode": "strict"}
+        self.error(state, "INVALID_RUN_SETTING")
+
     def test_multiple_diagnostics_invalid_json_and_duplicate_schema(self):
         state = simple()
         state["nodes"][0]["datasetContent"]["headers"] = ["text", "text"]

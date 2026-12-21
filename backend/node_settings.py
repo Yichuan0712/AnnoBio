@@ -1,7 +1,7 @@
 """Settings that live on nodes (NODE_SETTINGS_DESIGN_CN.md).
 
 A Generate node holds its model (runCredentialId, plus runModel: the model name, for mapping the credential
-on another computer) and runSettings {run_max_tokens, run_max_retries, run_params}. An Optimize node
+on another computer) and runSettings {run_max_tokens, run_max_retries, run_params, run_structured_mode}. An Optimize node
 (promptReview) holds reviewCredentialId (+ reviewModel), reviewMethodId and reviewSettings (REVIEW_NODE_KEYS),
 sent as the review request's credential_id, review_method and settings_overrides. An Evaluate (Score) node
 holds no Optimize settings (values an older project saved there are left as they are, unused).
@@ -60,6 +60,8 @@ def run_settings_for(settings: dict, credential_id, overrides: dict | None) -> d
         out[key] = node[key] if node.get(key) is not None else RUN_NODE_DEFAULTS[key]
     out["run_concurrency"] = int(node["run_concurrency"]) if node.get("run_concurrency") else _concurrency(settings, credential_id)
     out["run_params"] = dict(node.get("run_params") or {})
+    # The node's structured output mode (llm_structured.MODES), or None: automatic.
+    out["run_structured_mode"] = node.get("run_structured_mode") or None
     return out
 
 
@@ -82,6 +84,7 @@ def effective_run_summary(credential: dict | None, credential_id: str, run_setti
         "run_max_retries": run_settings.get("run_max_retries"),
         "run_concurrency": run_settings.get("run_concurrency"),
         "run_params": dict(run_settings.get("run_params") or {}),
+        "run_structured_mode": run_settings.get("run_structured_mode") or None,
     }
 
 

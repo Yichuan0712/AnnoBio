@@ -7,7 +7,7 @@
  */
 // backend RUN_SETTINGS_OVERRIDE_KEYS: the Generate node's own settings, its generation parameters included, so
 // candidates are scored with the same request the Generate sends.
-const RUN_SETTING_KEYS = ['run_max_tokens', 'run_max_retries', 'run_concurrency', 'run_params'];
+const RUN_SETTING_KEYS = ['run_max_tokens', 'run_max_retries', 'run_concurrency', 'run_params', 'run_structured_mode'];
 
 export function reviewVerifyContext(payload, comparisonRows) {
   const runCredentialId = String(payload?.run_credential_id || '').trim();

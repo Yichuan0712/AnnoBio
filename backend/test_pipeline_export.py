@@ -260,6 +260,37 @@ else:
                     self.assertEqual(output, {"answer": "ok"})
                     self.assertEqual(litellm.completion.call_args.kwargs["model"], expected)
 
+    def test_exported_litellm_engine_follows_the_nodes_structured_mode(self):
+        _, archive = self.build()
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            base_source = bundle.read("research-pipeline/engine/base.py")
+            engine_source = bundle.read("research-pipeline/engine/litellm_engine.py")
+        package = ModuleType("exported_engine")
+        package.__path__ = []
+        base = ModuleType("exported_engine.base")
+        engine = ModuleType("exported_engine.litellm_engine")
+        base.__package__ = engine.__package__ = "exported_engine"
+        litellm = ModuleType("litellm")
+        litellm.completion = Mock(return_value=SimpleNamespace(choices=[
+            SimpleNamespace(message=SimpleNamespace(content='```json\n{"answer": "ok"}\n```')),
+        ]))
+        schema = {"fields": [{"key": "answer", "type": "str"}]}
+        with patch.dict(sys.modules, {"exported_engine": package, "exported_engine.base": base,
+                                     "exported_engine.litellm_engine": engine, "litellm": litellm}):
+            exec(base_source, base.__dict__)
+            exec(engine_source, engine.__dict__)
+            for mode, expected_format in ((None, "json_schema"), ("json_schema", "json_schema"),
+                                          ("json_object", "json_object"), ("prompt", None)):
+                with self.subTest(mode=mode), patch.dict(os.environ, {}, clear=True):
+                    config = {"provider": "openai", "model": "gpt-4o-mini", **({"structured_mode": mode} if mode else {})}
+                    output = engine.LiteLLMEngine().complete(content="Read this.", output_schema=schema, model_config=config)
+                    self.assertEqual(output, {"answer": "ok"})
+                    sent = litellm.completion.call_args.kwargs
+                    self.assertEqual(sent.get("response_format", {}).get("type") if expected_format else sent.get("response_format"),
+                                     expected_format)
+                    text = sent["messages"][0]["content"]
+                    self.assertEqual(text.startswith("Read this.") and len(text) > len("Read this."), mode in ("json_object", "prompt"))
+
     def test_legacy_row_processor_exports_as_a_dataframe_processor(self):
         _, archive = self.build()
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:

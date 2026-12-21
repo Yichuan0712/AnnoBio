@@ -108,6 +108,21 @@ class RunStructuredTest(unittest.TestCase):
         self.assertTrue(used_fallback)
         self.assertNotIn("tools", calls[0])
 
+    def test_a_mode_a_node_chose_is_used_but_not_remembered_for_the_model(self):
+        (_, used_fallback), calls = self.call([reply('{"rows": [{"name": "H", "score": 1}]}')], structured_mode="prompt")
+        self.assertTrue(used_fallback)
+        self.assertNotIn("response_format", calls[0])
+        self.assertNotIn("tools", calls[0])
+        self.assertIsNone(self.memory.get(llm.structured_mode_key("openai", "gpt-4o-mini", "")))
+        _, calls = self.call([reply('{"rows": []}')])
+        self.assertEqual(calls[0]["response_format"]["type"], "json_schema")
+
+    def test_a_chosen_mode_the_provider_rejects_moves_down_and_is_remembered(self):
+        _, calls = self.call([rejected(), reply('{"rows": []}')], structured_mode="tool",
+                             provider="deepseek", model="deepseek-chat")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.memory.get(llm.structured_mode_key("deepseek", "deepseek-chat", "")), "json_object")
+
     def test_an_outage_is_raised_after_retries_and_never_lowers_the_mode(self):
         outage = litellm.ServiceUnavailableError(message="Service Unavailable", llm_provider="openai", model="m")
         with self.assertRaises(litellm.ServiceUnavailableError):

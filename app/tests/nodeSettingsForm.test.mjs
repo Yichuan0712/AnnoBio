@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readField, REVIEW_FIELDS, RUN_FIELDS, runSettingsSummary, unsupportedParams } from '../src/nodeSettingsForm.js';
+import { foldedRunSummary, readField, REVIEW_FIELDS, RUN_FIELDS, runSettingsSummary, unsupportedParams } from '../src/nodeSettingsForm.js';
 
 test('a field outside its range or of the wrong type is refused beside it; blank means not set', () => {
   const maxTokens = RUN_FIELDS.find((f) => f.key === 'run_max_tokens');
@@ -13,6 +13,15 @@ test('a field outside its range or of the wrong type is refused beside it; blank
   assert.deepEqual(readField(exploration, 'high'), { value: 'high' });
   assert.ok(readField(exploration, 'huge').error);
   assert.deepEqual(readField({ type: 'bool' }, true), { value: true });
+});
+
+test('a Generate may choose how it asks for structured output; blank is automatic', () => {
+  const mode = RUN_FIELDS.find((f) => f.key === 'run_structured_mode');
+  for (const value of ['json_schema', 'tool', 'json_object', 'prompt']) assert.deepEqual(readField(mode, value), { value });
+  assert.deepEqual(readField(mode, ''), { value: null });
+  assert.ok(readField(mode, 'strict').error);
+  assert.match(foldedRunSummary('gpt-4o', { run_structured_mode: 'prompt' }), /Structured output prompt/);
+  assert.doesNotMatch(foldedRunSummary('gpt-4o', {}), /Structured output/);
 });
 
 test('parameters the model does not list are flagged', () => {
